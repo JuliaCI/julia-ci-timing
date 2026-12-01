@@ -2775,6 +2775,51 @@ th.sorted .sort-indicator {
      chart takes the rest, but never less than this */
   min-height: 180px;
 }
+/* A chart tooltip as an element, where the canvas would clip a tall one */
+.chart-html-tooltip {
+  position: absolute;
+  z-index: 20;
+  width: max-content;
+  max-width: min(760px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.85);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.chart-html-tooltip[hidden] {
+  display: none;
+}
+.chart-html-tooltip-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.chart-html-tooltip-row {
+  padding-left: 16px;
+  text-indent: -16px;
+}
+.chart-html-tooltip-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+.chart-html-tooltip-sub {
+  padding-left: 28px;
+  opacity: 0.8;
+}
+.chart-html-tooltip-note {
+  margin-top: 2px;
+}
+/* On a touchscreen a tap on it opens what it shows */
+@media (hover: none) and (pointer: coarse) {
+  .chart-html-tooltip {
+    pointer-events: auto;
+  }
+}
 /* Breaks and fixes per report, under the chart and on its time axis */
 .pkgeval-delta-container {
   flex-shrink: 0;

@@ -582,7 +582,8 @@ Chart.register({
     const open = chart.config.options.onClick?.open;
     const tip = chart.tooltip;
     const active = tip?.getActiveElements() || [];
-    if (!open || !active.length || !tip.opacity) return;
+    // A tooltip drawn as an element takes its own taps
+    if (!open || !active.length || !tip.opacity || tip.options.external) return;
     if (e.x < tip.x || e.x > tip.x + tip.width || e.y < tip.y || e.y > tip.y + tip.height) return;
     if (e.type === "click") open(e, active, chart);
     return false;
@@ -7769,6 +7770,7 @@ const TABS = {
     keys: {
       pt: "pkgeval time range",
       pp: "pkgeval proportional toggle",
+      pm: "pkgeval chart: pm=failing hides the passing packages",
       pkg: "pkgeval package history",
       pr: "pkgeval package list reason filter",
       pv: "legacy pkgeval list view (pv=precompile is pr=precompile)",
@@ -11145,6 +11147,7 @@ function updatePkgevalURL() {
     setNonEmpty("pk", pkgevalChangesKind === "broke" ? "" : pkgevalChangesKind || "both");
     setNonEmpty("pf", pkgevalShowFlaky ? "1" : "");
     setNonEmpty("pp", pkgevalProportional ? "" : "0");
+    setNonEmpty("pm", pkgevalChartMode === "failing" ? "failing" : "");
     setNonEmpty("pkg", pkgevalPackage);
     url.searchParams.delete("pv");
     setNonEmpty("pr", pkgevalReasonFilter.join(","));
@@ -11158,6 +11161,8 @@ function applyPkgevalURLParams() {
     pkgevalProportional = false;
     document.getElementById("pkgeval-btn-proportional").textContent = "Show %";
   }
+  pkgevalChartMode = params.get("pm") === "failing" ? "failing" : "all";
+  syncPkgevalPassingButton();
   const pr = params.get("pr") ?? (params.get("pv") === "precompile" ? "precompile" : "");
   pkgevalReasonFilter = pr.split(",").map((r) => r.trim()).filter((r) => /^[a-z_]+$/.test(r)).sort();
   // A reason filter belongs to the list of packages not passing
@@ -11714,10 +11719,137 @@ async function loadPkgevalData() {
   }
 }
 
+// === What the chart draws (pm=) ===
+// "all": every package, stacked, with the failures split by PkgEval's
+// reason. "failing", from the Hide passing button: the same bands without the
+// passing packages, so the axis ends at what is not passing and a move of a
+// few hundred shows.
+let pkgevalChartMode = "all";
+
+// The failure reasons with a band of their own, top band first: the package's
+// tests ran and failed or threw, or its code no longer precompiles. The
+// others are each a percent or so of the packages, too thin to read as bands,
+// so they share one and the tooltip lists them.
+const PKGEVAL_REASON_BANDS = ["test_failures", "test_errors", "precompile"];
+// Nanosoldier's reports counted a package stopped by a limit as failed; the
+// farm's count it as killed, which is where the chart puts both
+const PKGEVAL_LIMIT_REASONS = ["time_limit", "log_limit", "inactivity"];
+
+const PKGEVAL_REASON_COLORS = {
+  light: { test_failures: "#d4a72c", test_errors: "#9a6700", precompile: "#d1242f", rest: "#bf3989", unsplit: "#cf7b80" },
+  dark: { test_failures: "#f2cc60", test_errors: "#bb8009", precompile: "#f85149", rest: "#f778ba", unsplit: "#a8504c" },
+};
+
+// The chart's series for the reports, as { label, color, order, counts },
+// stacked by order with the highest on top. `parts` gives the reasons a
+// series of several is made of on one report, for the tooltip, which lists
+// them on the series' line, or with `detail` on lines of their own.
+function pkgevalChartSeries(reports) {
+  const outcome = statusColors();
+  const color = PKGEVAL_REASON_COLORS[isDarkMode() ? "dark" : "light"];
+  const of = (key) => reports.map((r) => r[key] || 0);
+  const all = (status) => (r) => Object.entries(r.reasons?.[status] || {});
+  const failed = (r, names) => names.reduce((n, k) => n + (r.reasons?.fail?.[k] || 0), 0);
+  const own = [...PKGEVAL_REASON_BANDS, ...PKGEVAL_LIMIT_REASONS];
+  // Reports without reasons (before 2024-02) keep their failures in one band
+  const split = (r) => !!r.reasons?.fail;
+  const series = [
+    ...PKGEVAL_REASON_BANDS.map((reason, i) => ({
+      label: reason,
+      color: color[reason],
+      order: 20 - i,
+      counts: reports.map((r) => r.reasons?.fail?.[reason] || 0),
+    })),
+    {
+      label: "Other failures",
+      color: color.rest,
+      order: 5,
+      counts: reports.map((r) => (split(r) ? Math.max(0, (r.fail || 0) - failed(r, own)) : 0)),
+      parts: (r) => all("fail")(r).filter(([k]) => !own.includes(k)),
+      detail: true,
+    },
+    { label: "Fail (no reason recorded)", color: color.unsplit, order: 4, counts: reports.map((r) => (split(r) ? 0 : r.fail || 0)) },
+    { label: "Crash", color: outcome.crash, order: 3, counts: of("crash"), parts: all("crash") },
+    {
+      label: "Kill",
+      color: outcome.kill,
+      order: 2,
+      counts: reports.map((r) => (r.kill || 0) + failed(r, PKGEVAL_LIMIT_REASONS)),
+      parts: (r) => [...all("kill")(r), ...all("fail")(r).filter(([k]) => PKGEVAL_LIMIT_REASONS.includes(k))],
+    },
+    { label: "Skip", color: outcome.skip, order: 1, counts: of("skip"), parts: all("skip") },
+  ];
+  if (pkgevalChartMode !== "failing") series.unshift({ label: "OK", color: outcome.ok, order: 30, counts: of("ok") });
+  return series;
+}
+
+// The chart's tooltip as an element over the page rather than drawn on the
+// canvas: with a row per band it is taller than a short chart, and a canvas
+// clips what it draws
+function pkgevalChartTooltip({ chart, tooltip }) {
+  const host = chart.canvas.closest(".pkgeval-chart-container");
+  let el = host.querySelector(".chart-html-tooltip");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "chart-html-tooltip";
+    // On a touchscreen a tap on it opens the report, as on the other charts
+    el.onclick = () => chart.config.options.onClick?.open?.(null, chart.tooltip.getActiveElements(), chart);
+    host.appendChild(el);
+  }
+  if (!tooltip.opacity || !tooltip.body?.length) {
+    el.hidden = true;
+    return;
+  }
+  const line = (cls, text) => (text ? `<div class="${cls}">${escapeHtml(text)}</div>` : "");
+  el.innerHTML = [
+    ...tooltip.title.map((t) => line("chart-html-tooltip-title", t)),
+    ...tooltip.body.map(
+      (b, i) =>
+        `<div class="chart-html-tooltip-row"><span class="chart-html-tooltip-swatch" style="background:${escapeHtml(tooltip.labelColors[i].borderColor)}"></span>${escapeHtml(b.lines.join(" ").trim())}</div>` +
+        b.after.map((t) => line("chart-html-tooltip-sub", t)).join(""),
+    ),
+    ...tooltip.afterBody.map((t) => line("chart-html-tooltip-note", t)),
+    ...tooltip.footer.map((t) => line("chart-html-tooltip-note", t)),
+  ].join("");
+  el.hidden = false;
+  // Beside the hovered report, on the side with room, and inside the window
+  const canvas = chart.canvas.getBoundingClientRect();
+  const box = host.getBoundingClientRect();
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  const x = canvas.left + tooltip.caretX;
+  const left = x + 14 + w > window.innerWidth - 8 ? Math.max(8, x - 14 - w) : x + 14;
+  const top = Math.max(8, Math.min(canvas.top + tooltip.caretY - h / 2, window.innerHeight - h - 8));
+  el.style.left = `${left - box.left}px`;
+  el.style.top = `${top - box.top}px`;
+}
+
+function hidePkgevalChartTooltip() {
+  const el = document.querySelector(".pkgeval-chart-container .chart-html-tooltip");
+  if (el) el.hidden = true;
+}
+// A tap elsewhere closes it; the canvas only hears of the taps on itself
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest?.("#pkgeval-chart, .chart-html-tooltip")) hidePkgevalChartTooltip();
+});
+
+function syncPkgevalPassingButton() {
+  const button = document.getElementById("pkgeval-btn-passing");
+  if (button) button.textContent = pkgevalChartMode === "failing" ? "Show passing" : "Hide passing";
+}
+
+function togglePkgevalPassing() {
+  pkgevalChartMode = pkgevalChartMode === "failing" ? "all" : "failing";
+  syncPkgevalPassingButton();
+  updatePkgevalChart();
+  updatePkgevalURL();
+}
+
 function updatePkgevalChart() {
   const reports = getPkgevalFilteredReports();
   if (!reports.length) {
     // Don't leave a chart from the previous filter on screen
+    hidePkgevalChartTooltip();
     if (pkgevalChart) {
       pkgevalChart.destroy();
       pkgevalChart = null;
@@ -11726,61 +11858,29 @@ function updatePkgevalChart() {
   }
 
   const { text: textColor, grid: gridColor } = chartTheme();
-  const outcome = statusColors();
 
   const dates = reports.map((r) => r.date);
-  const toData = (key) =>
-    reports.map((r) => {
-      const v = r[key] || 0;
-      if (!pkgevalProportional || !r.total) return v;
-      return (v / r.total) * 100;
-    });
-  const okData = toData("ok");
-  const failData = toData("fail");
-  const crashData = toData("crash");
-  const skipData = toData("skip");
-  const killData = toData("kill");
-
-  const datasets = [
-    {
-      label: "OK",
-      data: okData,
-      borderColor: outcome.ok,
-      fill: true,
-      order: 5,
-    },
-    {
-      label: "Fail",
-      data: failData,
-      borderColor: outcome.fail,
-      fill: true,
-      order: 4,
-    },
-    {
-      label: "Crash",
-      data: crashData,
-      borderColor: outcome.crash,
-      fill: true,
-      order: 3,
-    },
-    {
-      label: "Skip",
-      data: skipData,
-      borderColor: outcome.skip,
-      fill: true,
-      order: 1,
-    },
-    {
-      label: "Kill",
-      data: killData,
-      borderColor: outcome.kill,
-      fill: true,
-      order: 2,
-    },
-  ];
-
+  const failing = pkgevalChartMode === "failing";
   // Hide series with all zeros
-  const visibleDatasets = datasets.filter((ds) => ds.data.some((v) => v > 0));
+  const visibleDatasets = pkgevalChartSeries(reports)
+    .filter((s) => s.counts.some((v) => v > 0))
+    .map((s) => ({
+      label: s.label,
+      counts: s.counts,
+      parts: s.parts,
+      detail: s.detail,
+      data: s.counts.map((v, i) => (pkgevalProportional && reports[i].total ? (v / reports[i].total) * 100 : v)),
+      borderColor: s.color,
+      fill: true,
+      order: s.order,
+    }));
+
+  // The reasons behind one tooltip item, largest first; none for a series of
+  // a single reason
+  const partsOf = (item) => {
+    const parts = (item.dataset.parts?.(reports[item.dataIndex]) || []).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    return parts.length > 1 || item.dataset.detail ? parts : [];
+  };
 
   const config = {
     type: "line",
@@ -11811,8 +11911,10 @@ function updatePkgevalChart() {
           },
         },
         tooltip: {
-          usePointStyle: true,
-          boxPadding: 4,
+          enabled: false,
+          external: pkgevalChartTooltip,
+          // Some series are empty on most reports
+          filter: (item) => item.dataset.counts[item.dataIndex] > 0,
           // Top band first, as the chart stacks them
           itemSort: (a, b) => (b.dataset.order ?? 0) - (a.dataset.order ?? 0),
           callbacks: {
@@ -11826,11 +11928,24 @@ function updatePkgevalChart() {
             label: (item) => {
               const idx = item.dataIndex;
               const r = reports[idx];
-              const key = item.dataset.label.toLowerCase();
-              const raw = r[key] || r[key === "ok" ? "ok" : key] || 0;
+              const raw = item.dataset.counts[idx] || 0;
               const pct =
                 r.total > 0 ? ((raw / r.total) * 100).toFixed(1) : "0.0";
-              return ` ${item.dataset.label}: ${raw.toLocaleString("en-US")} (${pct}%)`;
+              // The reasons a series of several is made of; a narrow chart has
+              // no room for them
+              const reasons =
+                !item.dataset.detail && item.chart.width >= 700
+                  ? partsOf(item)
+                      .map(([name, n]) => `${name} ${n.toLocaleString("en-US")}`)
+                      .join(", ")
+                  : "";
+              return ` ${item.dataset.label}: ${raw.toLocaleString("en-US")} (${pct}%)${reasons && `  ·  ${reasons}`}`;
+            },
+            // Those of the band of the smaller reasons, each with its share
+            afterLabel: (item) => {
+              const r = reports[item.dataIndex];
+              if (!item.dataset.detail) return [];
+              return partsOf(item).map(([name, n]) => `${name}: ${n.toLocaleString("en-US")} (${r.total > 0 ? ((n / r.total) * 100).toFixed(1) : "0.0"}%)`);
             },
             afterBody: (items) => {
               if (!items.length) return "";
@@ -11870,14 +11985,16 @@ function updatePkgevalChart() {
           afterFit: pkgevalYAxisFit,
           ticks: {
             color: textColor,
-            callback: pkgevalProportional ? (v) => v.toFixed(0) + "%" : compactNumber,
+            callback: pkgevalProportional ? (v) => +v.toFixed(1) + "%" : compactNumber,
           },
           title: {
             display: true,
-            text: pkgevalProportional ? "Packages (%)" : "Packages",
+            text: `${failing ? "Not passing" : "Packages"}${pkgevalProportional ? " (%)" : ""}`,
             color: textColor,
           },
-          max: pkgevalProportional ? 100 : undefined,
+          // Stacked bands only read right from zero
+          min: 0,
+          max: pkgevalProportional && !failing ? 100 : undefined,
         },
       },
     },
@@ -11885,6 +12002,7 @@ function updatePkgevalChart() {
 
   config.plugins = [pkgevalBandLabels(reports)];
   const canvas = document.getElementById("pkgeval-chart");
+  hidePkgevalChartTooltip();
   if (pkgevalChart) {
     pkgevalChart.destroy();
   }
@@ -11928,7 +12046,7 @@ function pkgevalBandLabels(reports) {
           const top = scales.y.getPixelForValue(base + value);
           base += value;
           if (bottom - top < 18) continue;
-          const pct = ((r[ds.label.toLowerCase()] || 0) / r.total) * 100;
+          const pct = ((ds.counts[j] || 0) / r.total) * 100;
           const text = `${pct.toFixed(1)}%`;
           const w = ctx.measureText(text).width + 10;
           const h = 16;

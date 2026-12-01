@@ -688,13 +688,23 @@ function pkgeval_badge_states(db; name=nothing)
 end
 
 function pkgeval(db)
+    # The reasons behind each report's counts, for the reports that have them
+    # (2024-02 on): status => reason => packages, passing ones left out
+    reasons = Dict{Int,OrderedDict{String,OrderedDict{String,Int}}}()
+    for x in rows(db, "SELECT x.report_id, x.status, x.reason, x.count FROM pkgeval_reasons x JOIN pkgeval_reports r ON r.id = x.report_id " *
+                      "WHERE r.kind = 'daily' AND x.status != 'ok' AND x.reason != '' ORDER BY x.report_id, x.status, x.count DESC, x.reason")
+        by_status = get!(() -> OrderedDict{String,OrderedDict{String,Int}}(), reasons, Int(x.report_id))
+        get!(() -> OrderedDict{String,Int}(), by_status, String(x.status))[String(x.reason)] = Int(x.count)
+    end
     reports = Any[]
-    for r in rows(db, "SELECT date, path, commit_sha, julia_version, total, ok, fail, crash, skip, kill " *
+    for r in rows(db, "SELECT id, date, path, commit_sha, julia_version, total, ok, fail, crash, skip, kill " *
                       "FROM pkgeval_reports WHERE kind = 'daily' ORDER BY date")
-        push!(reports, OrderedDict("date" => String(r.date), "date_path" => date_path(String(r.path)),
-                                   "total" => Int(r.total), "ok" => Int(r.ok), "fail" => Int(r.fail), "crash" => Int(r.crash),
-                                   "skip" => Int(r.skip), "kill" => Int(r.kill), "version" => String(r.julia_version),
-                                   "commit" => first(String(r.commit_sha), 8)))
+        report = OrderedDict{String,Any}("date" => String(r.date), "date_path" => date_path(String(r.path)),
+                                         "total" => Int(r.total), "ok" => Int(r.ok), "fail" => Int(r.fail), "crash" => Int(r.crash),
+                                         "skip" => Int(r.skip), "kill" => Int(r.kill), "version" => String(r.julia_version),
+                                         "commit" => first(String(r.commit_sha), 8))
+        haskey(reasons, Int(r.id)) && (report["reasons"] = reasons[Int(r.id)])
+        push!(reports, report)
     end
     return OrderedDict("generated_at" => generated_at(db, "pkgeval"), "reports" => reports)
 end

@@ -45,7 +45,7 @@ Benchmarks:
 - `/api/notes/methodology_changes`: benchmarks whose measurement changed, where a step in the series is not a commit's
 
 PkgEval:
-- `/api/pkgeval/summary`: every daily report with its counts of ok, fail, crash, skip and kill
+- `/api/pkgeval/summary`: every daily report with its counts of ok, fail, crash, skip and kill, and from 2024-02 on the packages per failure reason (`reasons.fail.test_errors`)
 - `/api/pkgeval/package/<Name>`: one package's PkgEval status on every report
 - `/api/pkgeval/changes`: packages that recently broke or were fixed on PkgEval and stayed so, with flaky flips filtered out
 - `/api/pkgeval/reasons`: how many packages failed each way on the newest report

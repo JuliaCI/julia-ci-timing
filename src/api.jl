@@ -276,7 +276,7 @@ const ROUTES = [
           "Nanosoldier's own regressions and improvements on each daily report: benchmark, time and memory ratios and tolerances.",
           (db, _, p) -> Render.bench_verdicts(db; since=instant(p, "since"))),
     Route("pkgeval/summary", [],
-          "PkgEval daily reports: date, Julia version, commit and the counts of ok, fail, crash, skip and kill.",
+          "PkgEval daily reports: date, Julia version, commit and the counts of ok, fail, crash, skip and kill, and under reasons, on reports from 2024-02 on, the packages per failure reason of each status but ok (reasons.fail.test_errors, say).",
           (db, _, _) -> Render.pkgeval(db)),
     Route("pkgeval/packages", ["q" => "a name prefix, case-insensitive"],
           "Up to 25 package names starting with q, for looking a package up.",
