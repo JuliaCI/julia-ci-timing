@@ -23,6 +23,42 @@
       "description": "bitarray_ops now reshuffles the chunks of its input before every sample. Its input used to repeat, and the M6's branch predictor learned the loop exits of findall from it, more or less of them depending on where the build placed the loop: builds jumped between about 495k and 812k cycles for the same instructions. With no pattern to learn every build measures about 887k, so the step up here is the benchmark, not a Julia commit.",
       "url": "https://github.com/JuliaCI/julia-ci-benchmarks/pull/5",
       "benchmarks": ["array/bitarray_ops"]
+    },
+    {
+      "build": 1870,
+      "kind": "driver",
+      "label": "Final sum unrolled",
+      "description": "The two unrolled tuple-matmul benchmarks now add their product tuples with ntuple and Val(N) instead of map(+, ...), which boxes tuples longer than 32 elements into a Vector{Any} and splats it. The final sum is now part of the unrolled block and no longer allocates: unrolled_tuple_matmul goes from about 780k to 173k cycles (3.66M to 1.13M instructions), and llvm_unrolled_block, which no longer compiles the boxed fallback, from about 497M to 428M.",
+      "url": "https://github.com/JuliaCI/julia-ci-benchmarks/pull/9",
+      "benchmarks": ["apps/unrolled_tuple_matmul", "compiler/llvm_unrolled_block"]
+    },
+    {
+      "build": 1874,
+      "kind": "driver",
+      "label": "Inputs reshuffled",
+      "description": "Eleven benchmarks that branch on each element of their input now reshuffle it before every sample, as bitarray_ops does since build 1811 (julia-ci-benchmarks#7 and #8). The input used to repeat and the M6's branch predictor learned it, in some processes more than in others: union_return_abi landed on about 0.52M or 1.03M cycles for the same instructions. Every sample now pays for the mispredicted branches, so each steps up here with unchanged instructions (the two that build a Dict retire about 1% fewer): logical_index 2.6x the cycles, missing_ops 2.2x, union_split_loop 2.1x, ccall_string 1.9x, parse_numbers 1.8x, union_store_copy 1.5x, dict_int and hash_arrays 1.35x, iterator_compose 1.17x, findall_tuples 1.12x, and union_return_abi settles at about 1.19M.",
+      "url": "https://github.com/JuliaCI/julia-ci-benchmarks/pull/7",
+      "benchmarks": [
+        "dispatch/union_return_abi",
+        "dispatch/union_split_loop",
+        "array/logical_index",
+        "array/missing_ops",
+        "array/union_store_copy",
+        "collections/dict_int",
+        "collections/iterator_compose",
+        "collections/findall_tuples",
+        "collections/hash_arrays",
+        "strings/parse_numbers",
+        "runtime/ccall_string"
+      ]
+    },
+    {
+      "build": 1874,
+      "kind": "driver",
+      "label": "Own inference targets",
+      "description": "The inference category now infers kernels of a program of the suite's own, a baremodule that calls no function of Base, instead of Base methods such as println and show, whose thousand or more callees moved the benchmarks whenever one of them changed. abstract_sin, abstract_println, abstract_broadcasting, infer_sort_kwcall and abstract_show_dict are replaced by abstract_numeric, abstract_show, abstract_broadcast, infer_sort and abstract_show_collections. The others keep their names and step here, between 0.38x (infer_rand) and 15x (optimize_many_opaque_closures) the instructions, so nothing in the category compares across this build.",
+      "url": "https://github.com/JuliaCI/julia-ci-benchmarks/pull/6",
+      "categories": ["inference"]
     }
   ]
 }
