@@ -13518,7 +13518,7 @@ function getTtfxFilteredBuilds() {
 // `lts` those of the newest LTS release, `branch_nightly` those of the nightly
 // of the next release's branch, `opt` the nightly optimized (PGO and ThinLTO)
 // builds of master.
-const TTFX_REF_KEYS = { release: "releases", lts: "lts", branch_nightly: "branch_nightly", opt: "opt", src: "src" };
+const TTFX_REF_KEYS = { release: "releases", lts: "lts", branch_nightly: "branch_nightly", opt: "opt" };
 function getTtfxFilteredRefs(ref) {
   return ttfxData ? ttfxInTimeRange(ttfxData[TTFX_REF_KEYS[ref]] || []) : [];
 }
@@ -13638,7 +13638,7 @@ function ttfxSuiteValue(b, tasks, metric = ttfxMetric, twin = null) {
   return s;
 }
 
-// For an optimized or from-source build's job, which measured the regular build of
+// For an optimized build's job, which measured the regular build of
 // the same commit beside it (`b.base`), the geomean over `tasks` of the ratio of
 // that build to the regular one for a time metric, with the number of tasks both
 // arms measured; null for any other run or a count
@@ -14775,15 +14775,6 @@ const TTFX_REFS = {
     color: () => (isDarkMode() ? "#d29922" : "#9a6700"),
     pointStyle: "triangle",
   },
-  src: {
-    label: "Nightly from source",
-    short: "Nightly from source",
-    legend: "The nightly build with its dependencies, LLVM included, built from source (USE_BINARYBUILDER=0), measured daily",
-    legendTwin: "The from-source build",
-    paired: "from-source",
-    color: () => (isDarkMode() ? "#bc8cff" : "#8250df"),
-    pointStyle: "triangle",
-  },
 };
 function ttfxRefStyle(ref) {
   const r = TTFX_REFS[ref];
@@ -15087,7 +15078,7 @@ function updateTtfxSummaryCharts() {
 }
 
 // Short enough for five bars side by side in a third of the width
-const TTFX_LATEST_LABELS = { lts: "LTS", release: "Release", branch_nightly: "Next release", opt: "Optimized", src: "From source" };
+const TTFX_LATEST_LABELS = { lts: "LTS", release: "Release", branch_nightly: "Next release", opt: "Optimized" };
 
 // The runs the latest view compares, oldest Julia first: each reference
 // series' newest run and master's newest build that measured any task.
@@ -15101,7 +15092,7 @@ function ttfxLatestRuns() {
     return b && { b, label: TTFX_LATEST_LABELS[key], color: TTFX_REFS[key].color() };
   };
   const nightly = master && { b: master, label: TTFX_SUITE_LABEL, color: ttfxSuiteColor() };
-  return [ref("lts"), ref("release"), ref("branch_nightly"), nightly, ref("opt"), ref("src")].filter(Boolean);
+  return [ref("lts"), ref("release"), ref("branch_nightly"), nightly, ref("opt")].filter(Boolean);
 }
 
 // The value above each bar
@@ -23077,14 +23068,11 @@ function loadRuntimePrs() {
 }
 
 // The weekly runs of published julias, drawn on a benchmark's chart beside master:
-// [payload key, label, point style], as the TTFX tab's references. A fourth item, a
-// colour, marks a nightly series of master's own commits, which has no release versions
-// to colour by.
+// [payload key, label, point style], as the TTFX tab's references.
 const RUNTIME_REFS = [
   ["releases", "Latest release", "rectRot"],
   ["lts", "LTS", "rect"],
   ["branch_nightly", "Next release nightly", "circle"],
-  ["src", "Nightly from source", "triangle", () => (isDarkMode() ? "#bc8cff" : "#8250df")],
 ];
 
 // One reference series' runs in the range, measured on `machine` (the machine of the
@@ -23547,16 +23535,15 @@ function updateRuntimeCharts() {
       k > 0 && !runtimeSameSource(i, list[k - 1]) ? [{ x: (runtimeTime(runtimeData.builds[list[k - 1]]) + runtimeTime(runtimeData.builds[i])) / 2, y: null }, point(i, key)] : [point(i, key)]);
   const notes = { interaction: { mode: "nearest", intersect: true }, annotations: runtimeNoteLines(idx, name, theme.isDark) };
   // The weekly references have the judged metric only
-  const refs = (judged ? RUNTIME_REFS : []).map(([refKey, label, pointStyle, nightlyColor]) => {
+  const refs = (judged ? RUNTIME_REFS : []).map(([refKey, label, pointStyle]) => {
     const pts = runtimeRefPoints(refKey, name, refMachine);
     const back = refBackfills(runtimeData[refKey]);
     const newest = refNewest(pts.map((p) => p.r).sort((a, b) => runtimeTime(a) - runtimeTime(b)))?.version ?? null;
-    const color = nightlyColor ? nightlyColor() : ttfxReleaseVersionColor(newest);
-    const pointColor = (p) => (nightlyColor ? color : ttfxReleaseVersionColor(p.r.version));
+    const color = ttfxReleaseVersionColor(newest);
+    const pointColor = (p) => ttfxReleaseVersionColor(p.r.version);
     return {
       label,
       _ref: true,
-      _nightly: !!nightlyColor,
       data: pts,
       borderColor: color,
       backgroundColor: color,
@@ -23571,9 +23558,7 @@ function updateRuntimeCharts() {
       pointHoverRadius: 5,
     };
   }).filter((ds) => ds.data.length);
-  const refTitle = (item) => item.dataset._nightly
-    ? `${item.raw.r.commit.slice(0, 10)} · ${item.dataset.label.toLowerCase()} · ${formatUtc(item.raw.r.date)}`
-    : `${item.raw.r.version} · weekly reference · ${formatUtc(item.raw.r.date)}`;
+  const refTitle = (item) => `${item.raw.r.version} · weekly reference · ${formatUtc(item.raw.r.date)}`;
   const benchTooltip = {
     filter: (item) => !item.dataset._band,
     callbacks: {

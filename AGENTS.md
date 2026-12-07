@@ -153,11 +153,12 @@ entry adds `base`, the regular build's times per task (the time metrics only,
 from the job's `base` samples), so `tasks[t][i] / base[t][i]` is the paired
 effect of the optimizations, and `base_startup`, the regular build's startup. The site draws the optimized build as a separate
 series and shows the paired difference in its tooltip and details.
-`src` is the same for the `TTFX src` job, which measures the nightly build with its
-dependencies, LLVM included, built from source (`USE_BINARYBUILDER=0`). The job also
-runs on pull requests with the `needs source build` or `needs extended CI` label, to
-measure LLVM changes, comparing head and merge-base both built from source; those
-comparisons are kept as the pull request's `src` variant (below).
+The `TTFX src` job measures the nightly build with its dependencies, LLVM included,
+built from source (`USE_BINARYBUILDER=0`). Its rows have kind `src` and only the Commit
+view shows them: the summary and the tab leave them out, since they follow the regular
+build. The job also runs on pull requests with the `needs source build` or
+`needs extended CI` label, to measure LLVM changes, comparing head and merge-base both
+built from source; those comparisons are kept as the pull request's `src` variant (below).
 The TTFX tab's Latest view (`ts=latest`) puts the newest run of each series side
 by side, one bar chart per metric, over the selected tasks all of those runs
 measured; it ignores the time range.
@@ -365,8 +366,8 @@ The run page, `/runtime-run`, reads a job's artifacts from Buildkite live, so th
 server needs the Buildkite token.
 The `Runtime benchmarks src` job of the daily schedule measures the build with its
 dependencies, LLVM included, built from source (`USE_BINARYBUILDER=0`); its rows have
-kind `src`, and `api/runtime/summary` serves them under `src` like the weekly references
-under `releases`, `lts` and `branch_nightly`. Like `TTFX src` it also runs on labelled
+kind `src`, which `api/runtime/summary` leaves out (the weekly references are under
+`releases`, `lts` and `branch_nightly`). Like `TTFX src` it also runs on labelled
 pull requests; `rtb_prs` keeps those as the `src` variant, like `ttfx_prs`.
 
 `min_ns / ops` is the time per work item. On julia-pr the job compares the head with the
