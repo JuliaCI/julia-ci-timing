@@ -340,3 +340,17 @@ INSERT OR IGNORE INTO "docs_pages" ("job_uuid", "page", "kib") VALUES ('01a2055c
 INSERT OR IGNORE INTO "docs_pages" ("job_uuid", "page", "kib") VALUES ('01a2055c-224b-4877-9309-c6ec7cf65e6e', 'manual/emoji-input.md', 448.75);
 INSERT OR IGNORE INTO "docs_pages" ("job_uuid", "page", "kib") VALUES ('01a2055c-224b-4877-9309-c6ec7cf65e6e', 'manual/unicode-input.md', 550.19);
 INSERT OR IGNORE INTO "docs_pages" ("job_uuid", "page", "kib") VALUES ('01a2055c-224b-4877-9309-c6ec7cf65e6e', 'stdlib/LinearAlgebra.md', 514.17);
+-- Hand-added until a real database has manifests: two master jobs whose tasks resolved different package versions.
+UPDATE "ttfx_jobs" SET "manifest_state" = 'none' WHERE "job_uuid" IN ('01a16a99-f30f-4a11-ab85-bdb9efd60445', '01a16aa1-8241-40ff-ab1b-78428ffa3a31');
+UPDATE "ttfx_jobs" SET "manifest_state" = 'ok' WHERE "job_uuid" IN ('01a16b0f-d64f-4f15-bbc9-c3b6c534b0b7', '01a16b52-92ef-4b19-b3e3-ae13930be430');
+INSERT OR IGNORE INTO "ttfx_package_sets" ("id", "packages") VALUES (1, '{"StaticArrays":"1.9.7","StaticArraysCore":"1.4.3"}');
+INSERT OR IGNORE INTO "ttfx_package_sets" ("id", "packages") VALUES (2, '{"StaticArrays":"1.9.8","StaticArraysCore":"1.4.3"}');
+INSERT OR IGNORE INTO "ttfx_package_sets" ("id", "packages") VALUES (3, '{"ChainRulesCore":"1.25.1","MacroTools":"0.5.13","Zygote":"0.7.3"}');
+INSERT OR IGNORE INTO "ttfx_package_sets" ("id", "packages") VALUES (4, '{"ChainRulesCore":"1.25.2","IRTools":"0.4.14","Zygote":"0.7.3"}');
+INSERT OR IGNORE INTO "ttfx_package_sets" ("id", "packages") VALUES (5, '{"SparseMatrixColorings":"0.4.10"}');
+INSERT OR IGNORE INTO "ttfx_packages" ("job_uuid", "task", "set_id") VALUES ('01a16b0f-d64f-4f15-bbc9-c3b6c534b0b7', 'StaticArrays/Matrix-Multiplication', 1);
+INSERT OR IGNORE INTO "ttfx_packages" ("job_uuid", "task", "set_id") VALUES ('01a16b0f-d64f-4f15-bbc9-c3b6c534b0b7', 'Zygote/Gradient-Of-Square-Norm', 3);
+INSERT OR IGNORE INTO "ttfx_packages" ("job_uuid", "task", "set_id") VALUES ('01a16b0f-d64f-4f15-bbc9-c3b6c534b0b7', 'SparseMatrixColorings/Basic-Coloring', 5);
+INSERT OR IGNORE INTO "ttfx_packages" ("job_uuid", "task", "set_id") VALUES ('01a16b52-92ef-4b19-b3e3-ae13930be430', 'StaticArrays/Matrix-Multiplication', 2);
+INSERT OR IGNORE INTO "ttfx_packages" ("job_uuid", "task", "set_id") VALUES ('01a16b52-92ef-4b19-b3e3-ae13930be430', 'Zygote/Gradient-Of-Square-Norm', 4);
+INSERT OR IGNORE INTO "ttfx_packages" ("job_uuid", "task", "set_id") VALUES ('01a16b52-92ef-4b19-b3e3-ae13930be430', 'SparseMatrixColorings/Basic-Coloring', 5);

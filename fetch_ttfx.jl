@@ -27,7 +27,9 @@
 # Jobs whose driver logs invalidations add, per task, how many MethodInstances the task
 # script invalidated, and the top causes (ttfx_invalidation_causes). Separately, every
 # job's ttfx/trace-compile.tar.gz is parsed for the methods compiled again because an
-# invalidation dropped their code (ttfx_traces, ttfx_recompiles; see refresh_traces!).
+# invalidation dropped their code (ttfx_traces, ttfx_recompiles; see refresh_traces!),
+# and its ttfx/manifests.tar.gz for the package versions each task resolved
+# (ttfx_packages, ttfx_package_sets; see refresh_manifests!).
 # Jobs from 2026-11-12 on (JuliaCI/julia-buildkite#777) also time julia's own startup
 # before the tasks, uploaded as ttfx/startup.json: per arm and block, many runs of
 # `julia -e ''` and of the REPL to its first prompt. ttfx_startup keeps each arm's
@@ -49,6 +51,8 @@ using JSON3
 using Dates
 using CodecZlib: GzipDecompressor
 using Tar
+using TOML
+using DataStructures: OrderedDict
 
 # The package has the store precompiled
 using CITiming.Store
@@ -525,6 +529,105 @@ function refresh_traces!(db; limit=TRACE_JOBS_PER_RUN)
                 end
             end
             DBInterface.execute(db, "UPDATE ttfx_jobs SET trace_state = ?, change_seq = ? WHERE job_uuid = ?",
+                                (tasks === nothing ? "none" : "ok", seq, uuid))
+        end
+    end
+    return length(parsed)
+end
+
+# --- manifests ---------------------------------------------------------------
+#
+# The job resolves each task's packages from the registry when it starts, so on master a
+# package release shows in a task's series like a Julia change. Jobs from the driver that
+# uploads ttfx/manifests.tar.gz (tasks/<arm>/<Package>/<Task>/Manifest*.toml, and the
+# same under tasks-stdlibs/ for the stdlibs-first copy) record what each task resolved.
+# Only the reported arm's own tasks/ are kept, each task's registered packages as one row
+# of ttfx_package_sets. Jobs are looked at once, newest first, like the traces.
+
+const MANIFEST_ARTIFACT = "ttfx/manifests.tar.gz"
+const MANIFEST_JOBS_PER_RUN = 60
+
+# The registered packages of one manifest, name => version. A stdlib has no version or
+# no tree hash, unless the registry upgraded it.
+function manifest_packages(text::AbstractString)
+    d = TOML.parse(text)
+    deps = haskey(d, "manifest_format") ? get(d, "deps", Dict{String,Any}()) : d
+    out = Dict{String,String}()
+    for (name, entries) in deps
+        entries isa AbstractVector || continue
+        for e in entries
+            e isa AbstractDict && haskey(e, "version") && haskey(e, "git-tree-sha1") || continue
+            out[name] = string(e["version"])
+        end
+    end
+    return out
+end
+
+# The packages of each task ("Package/Task") of one arm in a manifests tarball. Pkg
+# prefers a versioned Manifest-v1.x.toml to Manifest.toml, so that is read when present.
+function parse_manifest_tarball(bytes, arm)
+    dir = mktempdir()
+    try
+        Tar.extract(IOBuffer(transcode(GzipDecompressor, bytes)), dir)
+        out = Dict{String,Dict{String,String}}()
+        root = joinpath(dir, "tasks", arm)
+        isdir(root) || return out
+        for pkg in readdir(root), task in readdir(joinpath(root, pkg))
+            taskdir = joinpath(root, pkg, task)
+            isdir(taskdir) || continue
+            files = filter(f -> occursin(r"^Manifest(-v[\d.]+)?\.toml$", f), readdir(taskdir))
+            isempty(files) && continue
+            file = something(findfirst(!=("Manifest.toml"), files), 1)
+            out["$pkg/$task"] = manifest_packages(read(joinpath(taskdir, files[file]), String))
+        end
+        return out
+    finally
+        rm(dir; recursive=true, force=true)
+    end
+end
+
+# The id of a set of packages, kept once however many jobs and tasks resolved it
+function package_set!(db, packages)
+    text = JSON3.write(OrderedDict(sort!(collect(packages); by=first)))
+    DBInterface.execute(db, "INSERT OR IGNORE INTO ttfx_package_sets (packages) VALUES (?)", (text,))
+    return Int(query(db, "SELECT id FROM ttfx_package_sets WHERE packages = ?", (text,))[1].id)
+end
+
+# Record the manifests of jobs not looked at yet; marked as the traces are
+function refresh_manifests!(db; limit=MANIFEST_JOBS_PER_RUN)
+    jobs = query(db, "SELECT job_uuid, pipeline, build, selected_arm FROM ttfx_jobs WHERE manifest_state IS NULL " *
+                     "ORDER BY build_created_at DESC LIMIT ?", (limit,))
+    isempty(jobs) && return 0
+    @info "Looking at TTFX manifests" jobs=length(jobs)
+    parsed = Any[]
+    for j in jobs
+        uuid = String(j.job_uuid)
+        artifacts = buildkite_get("organizations/$BUILDKITE_ORG/pipelines/$(j.pipeline)/builds/$(j.build)/jobs/$uuid/artifacts")
+        artifacts === nothing && continue
+        i = findfirst(a -> String(get(a, :path, "")) == MANIFEST_ARTIFACT && String(get(a, :state, "")) == "finished", artifacts)
+        if i === nothing
+            push!(parsed, (uuid, nothing))
+            continue
+        end
+        body = download_artifact(String(artifacts[i].download_url))
+        body === nothing && continue
+        tasks = try
+            parse_manifest_tarball(body, String(coalesce(j.selected_arm, "head")))
+        catch e
+            @warn "Unreadable manifests tarball; marked as none" build=j.build exception=e
+            nothing
+        end
+        push!(parsed, (uuid, tasks))
+    end
+    transaction(db) do
+        seq = next_seq!(db)
+        stmt = DBInterface.prepare(db, "INSERT INTO ttfx_packages (job_uuid, task, set_id) VALUES (?, ?, ?)")
+        for (uuid, tasks) in parsed
+            DBInterface.execute(db, "DELETE FROM ttfx_packages WHERE job_uuid = ?", (uuid,))
+            for (task, packages) in something(tasks, Dict())
+                DBInterface.execute(stmt, (uuid, task, package_set!(db, packages)))
+            end
+            DBInterface.execute(db, "UPDATE ttfx_jobs SET manifest_state = ?, change_seq = ? WHERE job_uuid = ?",
                                 (tasks === nothing ? "none" : "ok", seq, uuid))
         end
     end
@@ -1017,6 +1120,11 @@ function run!(db)
         refresh_traces!(db)
     catch e
         @error "Updating the TTFX traces failed" exception=(e, catch_backtrace())
+    end
+    try
+        refresh_manifests!(db)
+    catch e
+        @error "Updating the TTFX manifests failed" exception=(e, catch_backtrace())
     end
     # GitHub's anonymous quota or a julia-pr listing failing leaves the rows as they
     # were rather than failing the master results with it

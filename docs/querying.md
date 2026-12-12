@@ -107,7 +107,10 @@ only the files that changed. `AGENTS.md` describes their shapes.
   and arm before the tasks: `julia -e ''` and to the REPL's first prompt, with the whole
   process's instructions and cycles of each for jobs that read them), `ttfx_invalidation_causes` (the top
   causes of those), `ttfx_traces` and `ttfx_recompiles` (from the job's trace logs: the
-  methods compiled again because an invalidation dropped their code),
+  methods compiled again because an invalidation dropped their code), `ttfx_packages`
+  and `ttfx_package_sets` (the registered package versions each task resolved, from the
+  job's manifests, each distinct set once: a task whose set changed between two master
+  jobs saw a package release, not only a Julia change),
   `ttfx_failures`, `ttfx_samples` (every repeat). `ttfx_prs` holds the latest TTFX
   comparison of each open pull request per job `variant` (`''` the regular job, `src` the
   one built from source; head against master: verdict, suite geomean ratios,
@@ -226,6 +229,23 @@ SELECT j.build, substr(j.commit_sha, 1, 10) AS commit_sha, count(*) AS tasks, c.
 FROM ttfx_recompiles c JOIN ttfx_jobs j ON j.job_uuid = c.job_uuid
 WHERE j.kind = 'master' AND j.build_created_at >= date('now', '-30 days')
 GROUP BY j.build, c.statement ORDER BY j.build_created_at DESC, tasks DESC
+```
+
+The master builds of the last 30 days where a task resolved different package versions
+from the master job before it with manifests (`api/ttfx/job/<job_id>` lists the versions):
+
+```sql
+WITH m AS (
+  SELECT job_uuid, build, build_created_at,
+    lag(job_uuid) OVER (ORDER BY build_created_at, build) AS prev
+  FROM ttfx_jobs WHERE kind = 'master' AND manifest_state = 'ok'
+)
+SELECT m.build, p.task, b.packages AS was, a.packages AS now
+FROM m JOIN ttfx_packages p ON p.job_uuid = m.job_uuid
+JOIN ttfx_packages q ON q.job_uuid = m.prev AND q.task = p.task AND q.set_id != p.set_id
+JOIN ttfx_package_sets a ON a.id = p.set_id JOIN ttfx_package_sets b ON b.id = q.set_id
+WHERE m.build_created_at >= date('now', '-30 days')
+ORDER BY m.build_created_at DESC, p.task
 ```
 
 The sysimage size of master commits over 90 days, from the CI tarballs:
