@@ -9,7 +9,7 @@
 # only tables, columns and queries the schema has.
 
 using Test
-using CITiming, CITiming.Store, HTTP, JSON3, SQLite, CodecZlib
+using CITiming, CITiming.Store, HTTP, JSON3, SQLite, CodecZlib, Tar
 
 const ROOT = dirname(@__DIR__)
 
@@ -92,6 +92,45 @@ end
         Core.eval(m, :(include(x) = Base.include($m, x)))
         @test (Base.include(m, joinpath(ROOT, f)); true)
     end
+end
+
+@testset "TTFX manifests" begin
+    m = Module(:fetch_ttfx)
+    Core.eval(m, :(include(x) = Base.include($m, x)))
+    Base.include(m, joinpath(ROOT, "fetch_ttfx.jl"))
+    tarball = mktempdir() do dir
+        manifest(deps) = "julia_version = \"1.14.0\"\nmanifest_format = \"2.0\"\n\n[deps]\n" * deps
+        pkg(name, extra) = "[[deps.$name]]\nuuid = \"00000000-0000-0000-0000-000000000000\"\n$extra\n"
+        for (arm, task, file, version) in (("head", "Example/Hello", "Manifest-v1.14.toml", "0.5.5"),
+                                           ("head", "Example/Hello", "Manifest.toml", "0.5.4"),
+                                           ("base", "Example/Hello", "Manifest.toml", "0.5.3"),
+                                           ("head", "Other/Task", "Manifest.toml", "1.0.0"))
+            d = mkpath(joinpath(dir, "tasks", arm, split(task, '/')...))
+            write(joinpath(d, file), manifest(pkg(split(task, '/')[1], "version = \"$version\"\ngit-tree-sha1 = \"ab\"") *
+                                              pkg("Dates", "") * pkg("SHA", "version = \"0.7.0\"")))
+        end
+        mkpath(joinpath(dir, "tasks-stdlibs", "head", "Example", "Hello"))
+        transcode(GzipCompressor, read(Tar.create(dir)))
+    end
+    tasks = m.parse_manifest_tarball(tarball, "head")
+    @test tasks == Dict("Example/Hello" => Dict("Example" => "0.5.5"), "Other/Task" => Dict("Other" => "1.0.0"))
+    @test m.parse_manifest_tarball(tarball, "base")["Example/Hello"] == Dict("Example" => "0.5.3")
+
+    db = fixture_db()
+    @test m.package_set!(db, Dict("b" => "1", "a" => "2")) == m.package_set!(db, Dict("a" => "2", "b" => "1"))
+    close(db)
+
+    s = CITiming.fixture_server()
+    fetch_json(target) = JSON3.read(body(CITiming.handle(s, HTTP.Request("GET", target, ["Accept-Encoding" => "gzip"]))))
+    job = fetch_json("/api/ttfx/job/01a16b52-92ef-4b19-b3e3-ae13930be430")
+    @test job.manifests == "ok" && job.packages_against == "01a16b0f-d64f-4f15-bbc9-c3b6c534b0b7"
+    @test job.tasks["StaticArrays/Matrix-Multiplication"].packages.changed[1].to == "1.9.8"
+    zygote = job.tasks["Zygote/Gradient-Of-Square-Norm"].packages
+    @test [c.name for c in zygote.changed] == ["ChainRulesCore"] && zygote.added[1].name == "IRTools" && zygote.removed[1].name == "MacroTools"
+    @test !haskey(job.tasks, "SparseMatrixColorings/Basic-Coloring") || job.tasks["SparseMatrixColorings/Basic-Coloring"].packages === nothing
+    builds = Dict(b.build => b for b in fetch_json("/api/ttfx/summary").builds)
+    @test sort(collect(builds[1107].packages_changed)) == ["StaticArrays/Matrix-Multiplication", "Zygote/Gradient-Of-Square-Norm"]
+    @test !haskey(builds[1106], :packages_changed)
 end
 
 @testset "Datasette metadata" begin

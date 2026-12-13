@@ -130,6 +130,7 @@ const COLUMN_MIGRATIONS = [
     ("pool_jobs", "priority", "INTEGER NOT NULL DEFAULT 0"),
     ("pool_jobs", "pull_request", "INTEGER"),
     ("pool_jobs", "branch", "TEXT"),
+    ("ttfx_jobs", "manifest_state", "TEXT"),
 ]
 
 # Tables whose primary key gained a column after they first shipped, by that column.

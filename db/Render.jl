@@ -747,6 +747,32 @@ end
 # then its values read as null.
 ttfx_result_columns(db) = Set(String(r.name) for r in rows(db, "PRAGMA table_info(ttfx_results)"))
 ttfx_result_select(db, metrics) = (have = ttfx_result_columns(db); join([m in have ? m : "NULL AS $m" for m in metrics], ", "))
+# The same for the manifest tables, which the migration adds with this column
+ttfx_has_manifests(db) = any(r -> String(r.name) == "manifest_state", rows(db, "PRAGMA table_info(ttfx_jobs)"))
+
+# Per job, the tasks whose packages differ from those of the previous job of its kind
+# that has manifests. A task new in the job has nothing to differ from.
+function ttfx_packages_changed(db, since)
+    out = Dict{String,Vector{String}}()
+    ttfx_has_manifests(db) || return out
+    sql = "WITH m AS (SELECT job_uuid, build_created_at, lag(job_uuid) OVER (PARTITION BY kind ORDER BY build_created_at, build) AS prev " *
+          "FROM ttfx_jobs WHERE manifest_state = 'ok') " *
+          "SELECT m.job_uuid, p.task FROM m JOIN ttfx_packages p ON p.job_uuid = m.job_uuid " *
+          "JOIN ttfx_packages q ON q.job_uuid = m.prev AND q.task = p.task WHERE p.set_id != q.set_id" *
+          (isempty(since) ? "" : " AND m.build_created_at >= ?") * " ORDER BY p.task"
+    for r in rows(db, sql, isempty(since) ? () : (since,))
+        push!(get!(out, String(r.job_uuid), String[]), String(r.task))
+    end
+    return out
+end
+
+# What changed between two sets of packages (name => version)
+function ttfx_package_diff(was, now)
+    changed = [OrderedDict("name" => k, "from" => was[k], "to" => v) for (k, v) in sort!(collect(now)) if haskey(was, k) && was[k] != v]
+    added = [OrderedDict("name" => k, "version" => v) for (k, v) in sort!(collect(now)) if !haskey(was, k)]
+    removed = [OrderedDict("name" => k, "version" => v) for (k, v) in sort!(collect(was)) if !haskey(now, k)]
+    return OrderedDict("changed" => changed, "added" => added, "removed" => removed)
+end
 
 function ttfx(db; since="")
     where, params = where_clause("build_created_at", since, "")
@@ -769,6 +795,7 @@ function ttfx(db; since="")
         return Any[vals; fill(nothing, TTFX_RESULT_METRICS - length(vals)); tr]
     end
     startup = ttfx_startup_values(db, windowed, params)
+    packages_changed = ttfx_packages_changed(db, since)
     failures = Dict{String,Dict{String,String}}()
     for r in rows(db, "SELECT job_uuid, task, error FROM ttfx_failures" * windowed, params)
         get!(failures, String(r.job_uuid), Dict{String,String}())[String(r.task)] = String(r.error)
@@ -821,6 +848,8 @@ function ttfx(db; since="")
                 "snippets" => String(j.snippets), "blocks" => js(j.blocks), "n_tasks" => js(j.n_tasks),
                 "tasks" => Dict(k => task_values(v, n, get(job_traces, k, nothing)) for (k, v) in tasks),
                 "failed" => get(failures, String(j.job_uuid), Dict{String,String}())))
+            changed = get(packages_changed, String(j.job_uuid), nothing)
+            changed === nothing || (out[end]["packages_changed"] = changed)
             arms = get(startup, String(j.job_uuid), nothing)
             if arms !== nothing
                 s = get(arms, String(coalesce(j.selected_arm, "head")), nothing)
@@ -852,10 +881,12 @@ function ttfx(db; since="")
 end
 
 # What one job recorded about compilation, per task: the statements its trace marks as
-# recompiled, and the invalidations of the task script with their top causes. `task`
+# recompiled, the invalidations of the task script with their top causes, and the
+# packages it resolved differently from the previous job of its kind with manifests. `task`
 # narrows it to one task. Nothing when there is no such job.
 function ttfx_job(db, job_id; task="")
-    j = rows(db, "SELECT job_uuid, build, kind, commit_sha, trace_state FROM ttfx_jobs WHERE job_uuid = ?", (job_id,))
+    manifest_col = ttfx_has_manifests(db) ? "manifest_state" : "NULL AS manifest_state"
+    j = rows(db, "SELECT job_uuid, build, kind, commit_sha, build_created_at, trace_state, $manifest_col FROM ttfx_jobs WHERE job_uuid = ?", (job_id,))
     isempty(j) && return nothing
     j = j[1]
     filter_sql = isempty(task) ? "" : " AND task = ?"
@@ -863,7 +894,22 @@ function ttfx_job(db, job_id; task="")
     tasks = OrderedDict{String,Any}()
     entry(t) = get!(() -> OrderedDict{String,Any}("statements" => nothing, "recompiles" => Any[], "invalidated" => nothing,
                                                     "invalidated_by_definition" => nothing, "invalidated_rejected" => nothing,
-                                                    "causes" => Any[]), tasks, t)
+                                                    "causes" => Any[], "packages" => nothing), tasks, t)
+    against = nothing
+    if coalesce(j.manifest_state, "") == "ok"
+        prev = rows(db, "SELECT job_uuid FROM ttfx_jobs WHERE kind = ? AND manifest_state = 'ok' AND (build_created_at, build) < (?, ?) " *
+                        "ORDER BY build_created_at DESC, build DESC LIMIT 1", (j.kind, j.build_created_at, j.build))
+        if !isempty(prev)
+            against = String(prev[1].job_uuid)
+            for r in rows(db, "SELECT p.task, a.packages AS now, b.packages AS was FROM ttfx_packages p " *
+                              "JOIN ttfx_packages q ON q.job_uuid = ? AND q.task = p.task AND q.set_id != p.set_id " *
+                              "JOIN ttfx_package_sets a ON a.id = p.set_id JOIN ttfx_package_sets b ON b.id = q.set_id " *
+                              "WHERE p.job_uuid = ?$(isempty(task) ? "" : " AND p.task = ?") ORDER BY p.task", (against, params...))
+                entry(String(r.task))["packages"] = ttfx_package_diff(JSON3.read(String(r.was), Dict{String,String}),
+                                                                      JSON3.read(String(r.now), Dict{String,String}))
+            end
+        end
+    end
     for r in rows(db, "SELECT task, statements FROM ttfx_traces WHERE job_uuid = ?$filter_sql ORDER BY task", params)
         entry(String(r.task))["statements"] = Int(r.statements)
     end
@@ -883,7 +929,8 @@ function ttfx_job(db, job_id; task="")
                                                           "cause" => String(r.cause), "n" => Int(r.n)))
     end
     return OrderedDict("job_id" => String(j.job_uuid), "build" => Int(j.build), "kind" => String(j.kind),
-                       "commit" => String(j.commit_sha), "trace" => js(j.trace_state), "tasks" => sort!(tasks))
+                       "commit" => String(j.commit_sha), "trace" => js(j.trace_state), "manifests" => js(j.manifest_state),
+                       "packages_against" => against, "tasks" => sort!(tasks))
 end
 
 # Open pull requests by how their latest TTFX comparison looks, best first.

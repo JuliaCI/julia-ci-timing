@@ -338,7 +338,8 @@ CREATE TABLE IF NOT EXISTS ttfx_jobs (
     web_url          TEXT,
     has_samples      INTEGER NOT NULL DEFAULT 0,
     change_seq       INTEGER NOT NULL,
-    trace_state      TEXT                    -- trace-compile.tar.gz: NULL not looked at yet, 'ok' parsed, 'none' not uploaded or expired
+    trace_state      TEXT,                   -- trace-compile.tar.gz: NULL not looked at yet, 'ok' parsed, 'none' not uploaded or expired
+    manifest_state   TEXT                    -- manifests.tar.gz: the same
 );
 CREATE INDEX IF NOT EXISTS ttfx_jobs_build ON ttfx_jobs (build_created_at, build);
 
@@ -428,6 +429,21 @@ CREATE TABLE IF NOT EXISTS ttfx_recompiles (
     ms        REAL,                          -- compile time
     statement TEXT NOT NULL,                 -- the precompile(...) statement
     PRIMARY KEY (job_uuid, task, seq)
+) WITHOUT ROWID;
+
+-- From the job's manifests.tar.gz: the registered packages each task resolved, as
+-- name => version. Most jobs resolve the same versions as the one before, so each
+-- distinct set is kept once.
+CREATE TABLE IF NOT EXISTS ttfx_package_sets (
+    id       INTEGER PRIMARY KEY,
+    packages TEXT NOT NULL UNIQUE            -- JSON object, keys sorted
+);
+
+CREATE TABLE IF NOT EXISTS ttfx_packages (
+    job_uuid TEXT NOT NULL REFERENCES ttfx_jobs (job_uuid),
+    task     TEXT NOT NULL,
+    set_id   INTEGER NOT NULL REFERENCES ttfx_package_sets (id),
+    PRIMARY KEY (job_uuid, task)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS ttfx_failures (

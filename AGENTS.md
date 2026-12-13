@@ -121,6 +121,16 @@ the instruction change of each. Then from the job's trace logs (`trace-compile.t
 dropped their code, with their compile seconds `recompile_s`; a job
 without trace logs has the array end before them. `api/ttfx/job/<job_id>`
 has the recompiled statements and the top causes of the invalidations.
+The job resolves each task's packages from the registry when it starts, so a package
+release shows in a task's series like a Julia change. Jobs whose driver uploads
+`ttfx/manifests.tar.gz` (JuliaCI/julia-buildkite, `utilities/ttfx/`) record the
+registered package versions each task resolved (`ttfx_packages`, each distinct set once in
+`ttfx_package_sets`; `manifest_state` on the job, like `trace_state`). A build's
+`packages_changed` lists the tasks whose set differs from the previous job of its series
+that has manifests (absent when none did), and `api/ttfx/job/<job_id>` has per task
+`packages`: changed, added and removed versions against that job (`packages_against`).
+The per-task chart rings those builds' points on the changed tasks' lines, and the build's
+popup lists the versions.
 A build's `startup` is julia's own startup, which the job times once before the tasks
 (JuliaCI/julia-buildkite#777, `ttfx/startup.json`, kept in `ttfx_startup`): seconds from
 spawning `julia -e ''` to its exit, and an interactive julia to its first prompt, each the

@@ -12882,7 +12882,8 @@ function ttfxBuildMarkdown(b, task) {
   return lines.join("\n") + "\n";
 }
 
-// Below the popup's table, from api/ttfx/job: the methods the job's trace logs
+// Below the popup's table, from api/ttfx/job: the package versions the tasks
+// resolved differently from the job before, the methods the job's trace logs
 // show compiled again after an invalidation, and what the task scripts
 // invalidated, for the clicked task or else the selected ones. A recompiled
 // method new or gone since `prev` (the run before it) is marked, which names
@@ -12909,7 +12910,41 @@ async function renderTtfxCompileDetails(b, prev, task) {
   const scope = task ? "" : ` (the ${wanted.size} selected tasks)`;
   const tasksTitle = (ts) => escapeHtml(ts.slice().sort().join("\n"));
   const md = [];
-  let html = `<div class="ttfx-popup-section">Recompiled methods${scope}</div>`;
+  let html = "";
+  // Each version change with the tasks that saw it, so a release many tasks resolved is one row
+  if (cur.manifests === "ok" && cur.packages_against) {
+    const changes = new Map();
+    for (const [t, e] of entries(cur)) {
+      if (!e.packages) continue;
+      const { changed, added, removed } = e.packages;
+      for (const text of [
+        ...changed.map((c) => `${c.name} ${c.from} → ${c.to}`),
+        ...added.map((c) => `${c.name} ${c.version} added`),
+        ...removed.map((c) => `${c.name} ${c.version} removed`),
+      ]) {
+        if (!changes.has(text)) changes.set(text, []);
+        changes.get(text).push(t);
+      }
+    }
+    html += `<div class="ttfx-popup-section" title="Registered packages the tasks resolved differently from the job before">Package versions${scope}</div>`;
+    if (!changes.size) html += '<div class="ttfx-popup-muted">The same as the job before.</div>';
+    else {
+      const rows = [...changes].sort((p, q) => q[1].length - p[1].length || p[0].localeCompare(q[0]));
+      html += '<table class="ttfx-popup-table ttfx-compile-table"><thead><tr><th>Change since the job before</th><th class="num" title="Tasks that resolved it">Tasks</th></tr></thead><tbody>';
+      md.push("", `<details><summary>Package versions${scope}: ${rows.length} changed</summary>`, "", "| change | tasks |", "|---|---|");
+      for (const [text, ts] of rows.slice(0, TTFX_POPUP_ROWS)) {
+        html += `<tr><td class="ttfx-compile-stmt">${escapeHtml(text)}</td><td class="num" title="${tasksTitle(ts)}">${ts.length}</td></tr>`;
+        md.push(`| ${text} | ${ts.length} |`);
+      }
+      html += "</tbody></table>";
+      if (rows.length > TTFX_POPUP_ROWS) {
+        html += `<div class="ttfx-popup-muted ttfx-popup-hint">and ${rows.length - TTFX_POPUP_ROWS} more</div>`;
+        md.push("", `and ${rows.length - TTFX_POPUP_ROWS} more`);
+      }
+      md.push("", "</details>");
+    }
+  }
+  html += `<div class="ttfx-popup-section">Recompiled methods${scope}</div>`;
   if (cur.trace !== "ok") {
     html += `<div class="ttfx-popup-muted">${cur.trace === "none" ? "The job has no trace logs, or they have expired." : "The trace logs have not been fetched yet."}</div>`;
   } else {
@@ -14465,6 +14500,11 @@ function ttfxChartOptions({ metric = ttfxMetric, metricLabel, title, titleTail =
             lines.push(`build ${b.build}${failed ? `, ${failed} task${failed > 1 ? "s" : ""} failed` : ""}`);
             if (b.message) lines.push(tooltipLine(b.message));
             for (const a of ttfxAnnotationsFor(b)) lines.push(tooltipLine(`Note: ${a.label || a.description}`));
+            const ds = items[0].dataset;
+            const task = ds._common || ds._ref ? null : (ds._twinOf ?? ds.label);
+            const repackaged = b.packages_changed || [];
+            if (task ? repackaged.includes(task) : repackaged.length)
+              lines.push(task ? "Package versions changed for this task" : `Package versions changed in ${repackaged.length} task${repackaged.length > 1 ? "s" : ""}`);
             lines.push(TOOLTIP_DETAILS_HINT());
             return lines;
           },
@@ -14550,7 +14590,8 @@ const ttfxLegendIcons = new Map();
 function ttfxLegendIcon(chart, ds) {
   const width = Math.min(ds.borderWidth || 1, 2.5);
   const dash = ds.borderDash || [];
-  const radius = ds.pointRadius?._max ?? ds.pointRadius;
+  // A line with ringed points has a radius per point; the sample shows the plain one
+  const radius = Math.min(...[].concat(ds.pointRadius?._max ?? ds.pointRadius));
   const marker = (radius || 0) > 0 ? Math.min(radius + 1, 3.5) : 0;
   const shape = ["rectRot", "triangle", "rect"].includes(ds.pointStyle) ? ds.pointStyle : "circle";
   const key = [ds.borderColor, width, dash.join("-"), marker, shape].join("|");
@@ -15196,6 +15237,17 @@ function updateTtfxLatestCharts() {
   }
 }
 
+// A task's builds whose package versions changed since the job before: a hollow
+// ring kept at full size however crowded the line
+function ttfxPackagesMarkStyle(marked) {
+  return {
+    pointRadius: marked.map((m) => (m ? 3.5 : 1.5)),
+    pointBorderWidth: marked.map((m) => (m ? 1.5 : 1)),
+    pointBackgroundColor: (ctx) => (marked[ctx.dataIndex] ? "transparent" : ctx.dataset.backgroundColor),
+    _keepMarker: marked,
+  };
+}
+
 function updateTtfxTaskChart() {
   const builds = getTtfxFilteredBuilds();
   const tasks = ttfxSelectedList();
@@ -15222,6 +15274,7 @@ function updateTtfxTaskChart() {
     const pts = series(t, null);
     if (!pts.length) continue;
     const color = ttfxTaskColors[t] || "#888";
+    const repackaged = pts.map((p) => !!p.build.packages_changed?.includes(t));
     const on = {
       label: t,
       data: ttfxRebase(pts, null, ttfxMetric),
@@ -15231,6 +15284,7 @@ function updateTtfxTaskChart() {
       borderWidth: 1,
       pointRadius: 1.5,
       ...ttfxHoverPointStyle(),
+      ...(repackaged.some(Boolean) ? ttfxPackagesMarkStyle(repackaged) : {}),
       order: 1,
     };
     datasets.push(on);
