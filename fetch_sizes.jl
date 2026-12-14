@@ -507,7 +507,30 @@ function measure_prs!(db, bucket; deadline)
     return n
 end
 
+# Measurements from before tools/measure_sizes.jl knew sys.ji have no sysimg.ji, and
+# those of builds that had one (from julia-ci build 2007) counted it in libs.other.
+# size_files has it (it is well over 1 MiB), so they are corrected from there, once each.
+function backfill_sysimg_ji!(db)
+    rows = query(db, "SELECT b.id, f.bytes FROM size_builds b LEFT JOIN size_files f " *
+                     "ON f.size_build_id = b.id AND f.path = 'lib/julia/sys.ji' " *
+                     "WHERE NOT EXISTS (SELECT 1 FROM size_metrics m WHERE m.size_build_id = b.id AND m.metric = 'sysimg.ji')")
+    isempty(rows) && return 0
+    transaction(db) do
+        seq = next_seq!(db)
+        for r in rows
+            bytes = coalesce(r.bytes, 0)
+            DBInterface.execute(db, "INSERT INTO size_metrics VALUES (?, 'sysimg.ji', ?)", (r.id, bytes))
+            bytes == 0 && continue
+            DBInterface.execute(db, "UPDATE size_metrics SET value = value - ? WHERE size_build_id = ? AND metric = 'libs.other'", (bytes, r.id))
+            DBInterface.execute(db, "UPDATE size_builds SET change_seq = ? WHERE id = ?", (seq, r.id))
+        end
+    end
+    @info "Backfilled sysimg.ji" builds=length(rows) with_sys_ji=count(r -> coalesce(r.bytes, 0) > 0, rows)
+    return length(rows)
+end
+
 function run!(db)
+    backfill_sysimg_ji!(db)
     bucket = bucket_tarballs()
     n = measure_master!(db, bucket; deadline=now(UTC) + TIME_BUDGET)
     try

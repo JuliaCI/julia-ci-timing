@@ -1656,7 +1656,7 @@ end
 const SIZE_TRIPLET = "x86_64-linux-gnu"
 # What sizes/summary returns unless asked for other metrics: the whole and its
 # largest parts
-const SIZE_SUMMARY_METRICS = ["total", "tarball", "files", "sysimg", "sysimg.text", "sysimg.image_data", "sysimg.dwarf",
+const SIZE_SUMMARY_METRICS = ["total", "tarball", "files", "sysimg", "sysimg.ji", "sysimg.text", "sysimg.image_data", "sysimg.dwarf",
                               "pkgimg.ji", "pkgimg.so", "libjulia-codegen", "libjulia-internal", "libLLVM", "libs.other",
                               "share.stdlib"]
 
@@ -1784,7 +1784,7 @@ end
 
 # The metrics a pull request's size is compared with the releases on, the Sizes tab's
 # default ones (the tarball is left out: julia-pr builds compress theirs differently)
-const SIZE_RELEASE_METRICS = ["total", "sysimg", "pkgimg.ji", "pkgimg.so"]
+const SIZE_RELEASE_METRICS = ["total", "sysimg", "sysimg.ji", "pkgimg.ji", "pkgimg.so"]
 
 # The newest measured patch of each minor release series, newest series first
 function size_release_series(db)

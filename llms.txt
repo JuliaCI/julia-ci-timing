@@ -67,7 +67,7 @@ Runtime benchmarks:
 - `/api/notes/runtime_annotations`: notes on builds where the benchmark machine or suite changed, so a step there is not a commit's
 
 Sizes:
-- `/api/sizes/summary?since=`: size of the linux-x86_64 distribution (total, sys.so, pkgimages, runtime libraries) of master commits, back to 2020, and of every stable release since 1.10
+- `/api/sizes/summary?since=`: size of the linux-x86_64 distribution (total, sys.so and sys.ji, pkgimages, runtime libraries) of master commits, back to 2020, and of every stable release since 1.10
 - `/api/sizes/commit/<sha>`: one master commit's size against the previous measured commit, every metric and every file of at least 1 MiB
 - `/api/sizes/prs`: the size of each open pull request's latest build against the master commit it branched from
 - `/api/sizes/pr/<number>`: one open pull request's size against its merge-base, every metric and every file of at least 1 MiB

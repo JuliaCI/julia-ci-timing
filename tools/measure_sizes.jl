@@ -144,11 +144,13 @@ function measure(root)
     m["share.doc"] = sumwhere(k -> startswith(k, manual), files)
     m["share.doc.files"] = count(k -> startswith(k, manual), keys(files))
 
-    # runtime and sysimage
+    # runtime and sysimage. From JuliaLang/julia#64840 (julia-ci build 2007) the image's
+    # serialized data is lib/julia/sys.ji, next to the code in sys.so
     libjulia = joinpath("lib", "julia")
     isprefix(k, name) = dirname(k) == libjulia && startswith(basename(k), name)
     groups = [
         "sysimg" => k -> k == joinpath(libjulia, "sys.so"),
+        "sysimg.ji" => k -> k == joinpath(libjulia, "sys.ji"),
         "libjulia-internal" => k -> isprefix(k, "libjulia-internal"),
         "libjulia-codegen" => k -> isprefix(k, "libjulia-codegen"),
         "libLLVM" => k -> isprefix(k, "libLLVM"),

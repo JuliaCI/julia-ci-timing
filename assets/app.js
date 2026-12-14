@@ -16491,6 +16491,7 @@ const SIZES_METRICS = {
   total: "Total unpacked",
   tarball: "Tarball (.tar.gz)",
   sysimg: "sys.so",
+  "sysimg.ji": "sys.ji",
   "sysimg.text": "sys.so code",
   "sysimg.image_data": "sys.so image data",
   "sysimg.dwarf": "sys.so DWARF",
@@ -16506,9 +16507,10 @@ const SIZES_METRICS = {
 const SIZES_HELP = {
   total: "Every file of the unpacked distribution",
   tarball: "The compressed .tar.gz download itself",
-  sysimg: "The system image, lib/julia/sys.so: Base and the stdlibs built into it",
+  sysimg: "The system image's shared library, lib/julia/sys.so: the native code of Base and the stdlibs built into it, and before JuliaLang/julia#64840 their serialized objects too",
+  "sysimg.ji": "The system image's serialized Julia objects, lib/julia/sys.ji, split out of sys.so by JuliaLang/julia#64840",
   "sysimg.text": "The system image's machine code (its .text section)",
-  "sysimg.image_data": "The system image's serialized Julia objects: types, methods and other data",
+  "sysimg.image_data": "The system image's serialized Julia objects inside sys.so: types, methods and other data. Since JuliaLang/julia#64840 they are in sys.ji instead",
   "sysimg.dwarf": "The system image's DWARF debug info",
   "pkgimg.ji": "The .ji files of the stdlibs precompiled as package images, under share/julia/compiled",
   "pkgimg.so": "The native code of the stdlibs precompiled as package images, under share/julia/compiled",
@@ -16519,7 +16521,7 @@ const SIZES_HELP = {
   "share.stdlib": "The stdlibs' source files, under share/julia/stdlib",
 };
 const sizesMetricHelp = (m) => SIZES_HELP[m] || sizesMetricLabel(m);
-const SIZES_DEFAULT_METRICS = ["total", "sysimg", "pkgimg.ji", "pkgimg.so"];
+const SIZES_DEFAULT_METRICS = ["total", "sysimg", "sysimg.ji", "pkgimg.ji", "pkgimg.so"];
 
 let sizesData = null;
 let sizesChart = null;
@@ -18774,7 +18776,7 @@ function overviewSizesCard(src, prs) {
       : null;
   const sum = (...ms) => ms.reduce((acc, m) => acc + (at(m) || 0), 0);
   const parts = [
-    { label: "sys.so", value: sum("sysimg") },
+    { label: "System image", value: sum("sysimg", "sysimg.ji") },
     { label: "Pkgimages", value: sum("pkgimg.ji", "pkgimg.so") },
     { label: "libLLVM", value: sum("libLLVM") },
     { label: "Other libraries", value: sum("libs.other", "libjulia-codegen", "libjulia-internal") },
@@ -19969,11 +19971,11 @@ function ttfxPrReleasesHtml(t) {
   return t.releases ? ttfxReleasesHtml(t.metrics, t.releases.against, t.releases.base) : "";
 }
 
-// The columns of the comparison with the releases. The pkgimages are one column:
-// 1.15 moved much of their data from the .so files to the .ji files.
+// The columns of the comparison with the releases. The system image and the pkgimages
+// are one column each: 1.15 moved much of their data from the .so files to the .ji files.
 const SIZES_RELEASE_COLUMNS = [
   ["Total unpacked", ["total"]],
-  ["sys.so", ["sysimg"]],
+  ["System image", ["sysimg", "sysimg.ji"]],
   ["Stdlib pkgimages", ["pkgimg.ji", "pkgimg.so"]],
 ];
 

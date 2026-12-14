@@ -130,7 +130,7 @@ only the files that changed. `AGENTS.md` describes their shapes.
   imported history back to 2020, `pr` for open pull requests' latest julia-pr builds,
   `release` for the official tarball of every stable release since 1.10),
   `size_metrics` (its sizes in bytes: total, per directory, sys.so and the runtime
-  libraries by ELF section, the stdlib pkgimages), `size_files` (every file of at least
+  libraries by ELF section, sys.ji, the stdlib pkgimages), `size_files` (every file of at least
   1 MiB), `size_prs` (each open pull request's measured build and the master commit to
   compare it with). Compare within a source: the manyjulias builds have fewer CPU targets.
 - **Sysimage.** `sysimage_jobs` (one build job of a julia-ci master build, for the x86_64
@@ -248,13 +248,14 @@ WHERE m.build_created_at >= date('now', '-30 days')
 ORDER BY m.build_created_at DESC, p.task
 ```
 
-The sysimage size of master commits over 90 days, from the CI tarballs:
+The sysimage size of master commits over 90 days, from the CI tarballs (sys.so plus
+sys.ji, which holds the image's data from julia-ci build 2007, JuliaLang/julia#64840):
 
 ```sql
-SELECT b.merged_at, b.commit_sha, b.version, m.value AS bytes
+SELECT b.merged_at, b.commit_sha, b.version, sum(m.value) AS bytes
 FROM size_metrics m JOIN size_builds b ON b.id = m.size_build_id
-WHERE m.metric = 'sysimg' AND b.source = 'ci' AND b.merged_at >= date('now', '-90 days')
-ORDER BY b.merged_at
+WHERE m.metric IN ('sysimg', 'sysimg.ji') AND b.source = 'ci' AND b.merged_at >= date('now', '-90 days')
+GROUP BY b.id ORDER BY b.merged_at
 ```
 
 How long compiling the compiler and emitting sys took on x86_64 Linux, per day:
