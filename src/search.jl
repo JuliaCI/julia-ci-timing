@@ -206,6 +206,13 @@ end
 
 current_vectors(key) = (v = VECTORS[]; v !== nothing && v.key == key ? v : nothing)
 
+# Loading takes seconds while an ingest runs, so a search uses what is loaded, and the
+# server's refresh loads the latest
+function loaded_vectors(db)
+    v = VECTORS[]
+    return v !== nothing && v.key[1] == String(db.file) && !isempty(v.ids) ? v : vectors(db)
+end
+
 function vectors(db)::Vectors
     key = (String(db.file), Store.source_seq(db, "readmes"))
     v = current_vectors(key)
@@ -275,7 +282,7 @@ end
 # Package id => similarity of meaning, from 0 for the median package to 1 for the closest
 function concept_scores(db, terms)
     m = model()
-    vs = vectors(db)
+    vs = loaded_vectors(db)
     (m === nothing || isempty(vs.ids)) && return Dict{Int,Float64}()
     q = embed(m, join(terms, " "))
     iszero(q) && return Dict{Int,Float64}()
@@ -341,8 +348,10 @@ function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=C
     end
     kept = [(id, s / best) for (id, s) in score if s >= MIN_MATCH * best]
     downloads = Dict{Int,Any}(r.id => r.downloads for r in DBInterface.execute(db, "SELECT id, downloads FROM pkg_info WHERE id IN ($(join(first.(kept), ',')))"))
+    # The loaded vectors may still have a package that has since been removed
+    filter!(x -> haskey(downloads, x[1]), kept)
     # One asked for by its exact name comes first
-    lift(id) = id in exact ? 1.0 : popularity(get(downloads, id, missing))
+    lift(id) = id in exact ? 1.0 : popularity(downloads[id])
     rows = [(id, s, s + popularity_weight * lift(id)) for (id, s) in kept]
     return first(sort!(rows; by=x -> (-x[3], x[1])), limit)
 end
