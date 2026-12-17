@@ -213,6 +213,17 @@ function vectors(db)::Vectors
     return @lock VECTORS_LOCK @something(current_vectors(key), VECTORS[] = load_vectors(db, key))
 end
 
+# A search reads small pieces from all over these tables, which takes seconds from disk. The
+# ingest pushes them out of memory, so the server keeps reading them through to have them there.
+function keep_in_memory(db)
+    vectors(db)
+    for sql in ("SELECT instr(block, x'00') FROM pkg_fts_data", "SELECT instr(c3, char(1)) FROM pkg_fts_content", "SELECT length(sz) FROM pkg_fts_docsize",
+                "SELECT instr(description, char(1)) FROM pkg_info")
+        # A row at a time, as the garbage collector waits for each call into SQLite
+        foreach(Returns(nothing), DBInterface.execute(db, sql))
+    end
+end
+
 # The similarity of every package's vector to `q`
 function similarities(vs::Embeddings, q::Vector{Float32})
     scores = Vector{Float32}(undef, length(vs.scales))
@@ -336,15 +347,11 @@ function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=C
     return first(sort!(rows; by=x -> (-x[3], x[1])), limit)
 end
 
-# The package's page at its host, or "" when its repository is not on the web
-function repo_url(repo, subdir)
-    startswith(repo, "https://") || return ""
-    url = replace(repo, r"\.git$" => "")
-    return isempty(subdir) ? url : "$url/tree/HEAD/$subdir"
-end
+# The repository's page at its host, or "" when it is not on the web
+repo_url(repo) = startswith(repo, "https://") ? replace(repo, r"\.git$" => "") : ""
 
 js(x) = x === missing ? nothing : x
-package_row(r) = (; r.name, r.version, url=repo_url(r.repo, r.subdir), r.subdir, description=str(r.description), topics=split(str(r.topics)), stars=js(r.stars), rising=r.rising === missing ? nothing : JSON3.read(r.rising),
+package_row(r) = (; r.name, r.version, url=repo_url(r.repo), r.subdir, description=str(r.description), topics=split(str(r.topics)), stars=js(r.stars), rising=r.rising === missing ? nothing : JSON3.read(r.rising),
                   archived=r.archived === 1, downloads=js(r.downloads), r.dependents, pushed_at=js(r.pushed_at),
                   registered_at=js(r.registered_at), released_at=js(r.released_at))
 

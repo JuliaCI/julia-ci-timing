@@ -41,6 +41,7 @@ const POOL_SIZE = 4
 # are rendered
 const REFRESH_INTERVAL_S = 20
 const REFRESH_HEALTHY_S = 120
+const SEARCH_READ_INTERVAL_S = 60
 const REFRESH_RECENT_S = 3600
 const NEXT_DAY_AHEAD = Minute(15)
 # How long a /healthz body is reused: it runs df and a few queries per source
@@ -614,11 +615,16 @@ function fill_landing!(s::Server)
 end
 
 function refresh_loop(s::Server)
+    search_read_at = 0.0
     while true
         try
             refresh_stale!(s)
             fill_landing!(s)
             s.refreshed_at = time()
+            if time() - search_read_at > SEARCH_READ_INTERVAL_S
+                withdb(Search.keep_in_memory, s)
+                search_read_at = time()
+            end
         catch e
             @error "cache refresh failed" exception=(e, catch_backtrace())
         end

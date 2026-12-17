@@ -149,11 +149,14 @@ end
     end
     @test get_json("/api/search/readme/example")[2].name == "Example"
     @test get_json("/api/search/readme/NoSuchPackage")[1] == 404
+    @test CITiming.withdb(CITiming.Search.keep_in_memory, s) === nothing
 
     @test allequal(CITiming.Search.root.(["detection", "detector", "detecting", "detect"]))
     @test allequal(CITiming.Search.root.(["plots", "plotting", "plotter"]))
     @test allequal(CITiming.Search.root.(["optimization", "optimizer", "optimizing"]))
     @test CITiming.Search.root("test") != CITiming.Search.root("text")
+    @test CITiming.Search.repo_url("https://github.com/MakieOrg/Makie.jl.git") == "https://github.com/MakieOrg/Makie.jl"
+    @test CITiming.Search.repo_url("git@example.com:a/b.git") == ""
     prose = CITiming.Search.readme_prose("""
         # Example.jl
         [![CI](https://x.org/ci.svg)](https://x.org)
