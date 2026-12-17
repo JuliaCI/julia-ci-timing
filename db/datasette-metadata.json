@@ -470,6 +470,34 @@
         },
         "raw_rtb": {
           "description": "The Runtime benchmarks job's results.json and results-meta.json as fetched, zstd-compressed."
+        },
+        "pkg_info": {
+          "description": "The package search's packages: every package of the General registry that is not a JLL, with its repository's description, topics and stars.",
+          "columns": {
+            "dependents": "packages whose latest version depends on it directly",
+            "downloads": "user addresses a day, the mean over 30 days",
+            "rising": "for a package whose share of downloads clearly rose, JSON: downloads a day before (two to three months ago) and now (the last 4 weeks), times, and each week's, oldest first, all scaled to the last 4 weeks' traffic; null for the rest",
+            "registered_at": "the day it entered General; 2018-08 to 2018-10 for those from before it",
+            "released_at": "the day of its latest version",
+            "fetched_at": "when GitHub was last asked"
+          }
+        },
+        "pkg_readmes": {
+          "description": "Each package's README as fetched, zstd compressed.",
+          "columns": {
+            "id": "pkg_info.id"
+          }
+        },
+        "pkg_vectors": {
+          "description": "Word embeddings of each package's text, as signed bytes.",
+          "columns": {
+            "id": "pkg_info.id",
+            "about": "of the name, description and topics",
+            "readme": "of the start of the README"
+          }
+        },
+        "pkg_fts": {
+          "description": "Full-text index of the packages (FTS5: WHERE pkg_fts MATCH 'word'); rowid is pkg_info.id and readme the README's prose."
         }
       },
       "queries": {

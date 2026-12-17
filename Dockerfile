@@ -47,6 +47,10 @@ RUN julia -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
 # a Datasette bump does not rebuild them.
 COPY infra/docker/requirements.txt /opt/datasette-requirements.txt
 RUN python3 -m venv /opt/datasette && /opt/datasette/bin/pip install --no-cache-dir -r /opt/datasette-requirements.txt
+# The package search's word embeddings, before the rest so that they are only
+# downloaded again when their script changes
+COPY tools/search_model.jl tools/
+RUN julia tools/search_model.jl
 COPY . .
 COPY --from=scripts /out/ /app/assets/
 # Precompile the API package (its workload renders every route over the

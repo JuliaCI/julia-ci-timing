@@ -23,6 +23,12 @@ if [ -z "$BUILDKITE_API_TOKEN" ] || [ "$BUILDKITE_API_TOKEN" = "unset" ]; then
   BUILDKITE_API_TOKEN=""
 fi
 export BUILDKITE_API_TOKEN
+# Optional, and needs no permission: fetch_readmes.jl looks packages up on GitHub only with
+# one, and the other fetchers then use it too, rather than the anonymous 60 requests an hour
+GITHUB_TOKEN="$(aws ssm get-parameter --region "$AWS_REGION" --name "${CI_TIMING_GITHUB_TOKEN_PARAMETER:-}" --with-decryption \
+  --query Parameter.Value --output text 2>/dev/null || true)"
+[ "$GITHUB_TOKEN" = "unset" ] && GITHUB_TOKEN=""
+export GITHUB_TOKEN
 
 # A run the unit's timeout killed can leave its container behind (the CLI
 # dies, the container does not), and its name would refuse every later run
@@ -38,10 +44,11 @@ docker run --rm --name "$container" --init \
   --cap-drop ALL \
   --log-opt max-size=50m --log-opt max-file=3 \
   --env BUILDKITE_API_TOKEN \
+  --env GITHUB_TOKEN \
   --env CI_TIMING_DB="/data/${CI_TIMING_DB_FILENAME}" \
   --env CI_TIMING_EXPORT_DIR=/data/export \
   --mount type=bind,src="${CI_TIMING_DATA_DIR}",dst=/data \
   "$CI_TIMING_IMAGE_REF" ingest "$@"
 rc=$?
-unset BUILDKITE_API_TOKEN
+unset BUILDKITE_API_TOKEN GITHUB_TOKEN
 exit $rc

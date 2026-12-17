@@ -20,15 +20,15 @@
 # local development; on the host Caddy does that.
 
 # Part of every ETag: the deployed commit (BUILD_COMMIT is written into the
-# image by deploy.yml), or a hash of the renderer's and the router's source
-# on a checkout, so a deploy that changes a route's shape is not answered
+# image by deploy.yml), or a hash of the renderer's, the search's and the
+# router's source on a checkout, so a deploy that changes a route's shape is not answered
 # from a browser's cache with 304 until that source's data happens to change.
 # Read when the package loads, not when it is precompiled.
 const BUILD_ID = Ref("")
 function build_id()
     f = joinpath(dirname(@__DIR__), "BUILD_COMMIT")
     isfile(f) && return first(strip(read(f, String)), 12)
-    return string(hash(read(joinpath(@__DIR__, "api.jl")), hash(read(joinpath(dirname(@__DIR__), "db", "Render.jl")))); base=16)
+    return string(hash(read(joinpath(@__DIR__, "api.jl")), hash(read(joinpath(@__DIR__, "search.jl")), hash(read(joinpath(dirname(@__DIR__), "db", "Render.jl"))))); base=16)
 end
 
 const CACHE_MAX_ENTRIES = 256
@@ -137,7 +137,7 @@ end
 # Some PkgEval routes rank the packages by their downloads. The index reads no
 # source, so only a deploy changes it.
 const ROUTE_SOURCES = Dict("timing" => ["timing"], "benchmarks" => ["benchmarks"], "pkgeval" => ["pkgeval"],
-                           "ttfx" => ["ttfx"], "runtime" => ["runtime"], "sizes" => ["sizes"], "sysimage" => ["sysimage"], "docs" => ["docs"], "coverage" => ["timing"], "downloads" => ["packages"], "agents" => ["agents"],
+                           "ttfx" => ["ttfx"], "runtime" => ["runtime"], "sizes" => ["sizes"], "sysimage" => ["sysimage"], "docs" => ["docs"], "coverage" => ["timing"], "downloads" => ["packages"], "search" => ["readmes"], "agents" => ["agents"],
                            "github" => ["github"], "commits" => ["timing", "benchmarks", "pkgeval"],
                            "commit" => ["timing", "benchmarks", "pkgeval", "ttfx", "runtime", "sizes", "github"],
                            "package" => ["pkgeval", "packages", "ttfx"])
@@ -184,7 +184,7 @@ end
 
 # --- routes ------------------------------------------------------------------
 
-const SOURCES = ("timing", "benchmarks", "pkgeval", "ttfx", "runtime", "sizes", "sysimage", "docs", "packages", "agents", "github")
+const SOURCES = ("timing", "benchmarks", "pkgeval", "ttfx", "runtime", "sizes", "sysimage", "docs", "packages", "readmes", "agents", "github")
 
 # The host's ingest timers, for the site's ingest indicator. The tests check
 # these against the timer and service files.
@@ -399,6 +399,12 @@ const ROUTES = [
     Route("downloads/top", ["days" => "window in days, 7 by default", CLIENT],
           "The 50 most requested packages over the window.",
           (db, _, p) -> Render.download_top(db; days=days_param(p, 7), client=client_param(p))),
+    Route("search", ["q" => "what the package should do, in words"],
+          "The registered packages (JLLs aside) that best match q, up to 60, by their name, description, topics and README: by word and by meaning. match is relative to the best result (1), rank is match with a lift for popular packages and orders the list, downloads the user addresses a day over 30 days, dependents the packages depending on it directly, rising its downloads a day before (two to three months ago) and now, how many times as many that is, and each week's, oldest first, all scaled to the traffic of the last 4 weeks (null unless it clearly rose), registered_at the day it entered the registry (which took in the older ones between 2018-08 and 2018-10), released_at the day of its latest version, snippet the README passage that matched with \\u0002 and \\u0003 around the words, and intro the start of the README of a package without a description.",
+          (db, _, p) -> Search.search(db, get(p, "q", ""))),
+    Route("search/readme/<name>", [],
+          "One registered package with its README as of the last look at its repository (after each release, and about monthly). markdown is false for another markup, and cut is true when only the first 60,000 characters are kept.",
+          (db, a, _) -> Search.readme(db, a[1])),
     Route("agents/latest", ["queue" => "only this queue's agents, whichever cluster they are in (the server room asks for yggdrasil this way)"],
           "Every Buildkite agent of the Julia and Secure clusters seen in the last year: host, queue, OS, state, first and last seen, its job if it has one now, and sched, the size its job asked the scheduler for (cpus, cpus_limit, mem_gib, mem_limit_gib, from the agent's sched_* tags; null without them, which on a macOS host of the build and test queues means the job has the whole host to itself).",
           (db, _, p) -> Render.agents_latest(db; queue=get(p, "queue", ""))),
@@ -731,7 +737,9 @@ function api(s::Server, req::HTTP.Request)
     seq = route_seq(s, segments)
     # Incremental refreshes are small and their cursors differ per client;
     # the cache is for the windows and extracts everyone asks for
-    cacheable = !haskey(params, "changed_since")
+    # What is typed into the search is rarely asked for twice and quick to
+    # answer, and would push out what is.
+    cacheable = !haskey(params, "changed_since") && segments[1:min(1, end)] != ["search"]
     hit = cacheable ? cache_get(s, key) : nothing
     # An outdated entry is served while the refresher renders it again,
     # unless the refresher has stopped
@@ -773,7 +781,7 @@ const CONTENT_TYPES = Dict(".html" => "text/html; charset=utf-8", ".js" => "text
 # and data/. Paths are resolved before the containment check, so a
 # symbolic link cannot lead outside either.
 const SITE_PATHS = Set(["index.html", "favicon.svg", "site.webmanifest", "llms.txt", "assets", "data",
-                        "overview", "commit", "diff", "history", "timing", "builds", "commits", "workers", "ttfx", "runtime", "runtime-run", "sizes", "build-stages", "coverage", "downloads", "pkgeval", "activity", "manual"])
+                        "overview", "commit", "diff", "history", "timing", "builds", "commits", "workers", "ttfx", "runtime", "runtime-run", "package-search", "sizes", "build-stages", "coverage", "downloads", "pkgeval", "activity", "manual"])
 
 function static(root, path; allowed=SITE_PATHS)
     rel = HTTP.unescapeuri(path)
@@ -874,7 +882,7 @@ function other_targets(db)
     latest = Render.commit_list(db; limit=1)["commits"]
     groups = Render.bench_groups(db)
     return ["/api/timing/runs?since=$since&changed_since=1", "/api/benchmarks/verdicts?since=$since",
-            "/api/pkgeval/packages?q=A", "/api/pkgeval/failures?reason=precompile", "/api/pkgeval/changes", "/api/pkgeval/signatures", "/api/pkgeval/package/Example", "/api/downloads/packages?q=A", "/api/downloads/package/Example", "/api/package/Example",
+            "/api/pkgeval/packages?q=A", "/api/pkgeval/failures?reason=precompile", "/api/pkgeval/changes", "/api/pkgeval/signatures", "/api/pkgeval/package/Example", "/api/downloads/packages?q=A", "/api/downloads/package/Example", "/api/package/Example", "/api/search?q=plot+data", "/api/search/readme/Example",
             "/api/agents/snapshots?since=$since", "/api/agents/backlog?since=$since", "/api/agents/usage?days=7",
             "/api/agents/build-hours?since=$since",
             "/api/sizes/summary", "/api/sizes/commit/$(sizes_commit_example(db))", "/api/sizes/prs", "/api/sizes/pr/$(sizes_pr_example(db))",
@@ -897,8 +905,13 @@ function warm_up(s::Server)
         end
         withdb(s) do db
             for target in other_targets(db)
-                _, segments, params = split_target(target)
-                compress(Vector{UInt8}(JSON3.write(render(db, segments, params))))
+                # A new route's tables are missing until the first ingest after its deploy
+                try
+                    _, segments, params = split_target(target)
+                    compress(Vector{UInt8}(JSON3.write(render(db, segments, params))))
+                catch e
+                    @error "warm-up of a route failed" target exception=e
+                end
             end
         end
     end

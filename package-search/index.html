@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Julia package search</title>
+    <meta name="description" content="Search Julia's registered packages by what they do, from their descriptions and READMEs, with match against popularity." />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+    <script>
+      (function () {
+        try {
+          const t = localStorage.getItem("theme");
+          if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="stylesheet" href="../assets/styles.css?v=__BUILD_COMMIT_SHORT__" />
+    <link rel="stylesheet" href="../assets/package-search.css?v=__BUILD_COMMIT_SHORT__" />
+  </head>
+  <body class="ps-page">
+    <header class="ps-head">
+      <a class="ps-title" href="./"><img src="../favicon.svg" alt="" width="22" height="22" />Julia package search</a>
+      <a class="ps-registry" href="https://github.com/JuliaRegistries/General" target="_blank" rel="noopener noreferrer" title="Searches the packages of Julia's General registry">General registry</a>
+      <form class="ps-form" role="search" onsubmit="return false">
+        <input id="q" type="search" placeholder="What do you need a package for?" aria-label="What do you need a package for?" autocomplete="off" spellcheck="false" maxlength="200" autofocus />
+      </form>
+      <button class="btn btn-icon" id="theme" aria-label="Toggle theme">◑</button>
+    </header>
+    <main id="main" class="ps-main ps-empty">
+      <section class="ps-intro" id="intro">
+        <p>Describe what you want to do. This searches the names, descriptions and READMEs of every package in Julia's General registry (binary wrappers, the JLLs, aside), by word and by meaning.</p>
+        <div class="ps-examples" id="examples"></div>
+      </section>
+      <section class="ps-list-panel" id="list-panel">
+        <div class="ps-list-head">
+          <span class="ps-count"><span id="count" aria-live="polite"></span><button type="button" id="to-top" hidden>↑ Back to top</button></span>
+          <span class="ps-sort" role="group" aria-label="Sort by">
+            <button data-sort="best" title="Match, with a small lift for popular packages">Best</button><button data-sort="match" title="Match alone">Closest match</button><button data-sort="popular">Most downloaded</button>
+          </span>
+        </div>
+        <ol id="list"></ol>
+      </section>
+      <section class="ps-plot" id="plot-panel">
+        <svg id="plot" role="img" aria-label="Search results by match and downloads. The same results are in the list."></svg>
+        <div class="ps-legend">
+          <span><i class="ps-key ps-key-new"></i>New: registered in the last year</span>
+          <span><i class="ps-key ps-key-small"></i><i class="ps-key ps-key-large"></i>Size: packages that depend on it</span>
+        </div>
+      </section>
+      <section class="ps-readme" id="readme" aria-label="README" hidden>
+        <header class="ps-readme-head" id="readme-head"></header>
+        <div class="ps-readme-scroll" id="readme-scroll" tabindex="-1"><article class="ps-md" id="readme-body"></article></div>
+      </section>
+    </main>
+    <div id="tip" class="ps-tip" hidden></div>
+    <script src="../assets/vendor/marked-18.4.2.umd.js?v=18.4.2" defer></script>
+    <script src="../assets/vendor/dompurify-3.5.1.min.js?v=3.5.1" defer></script>
+    <script src="../assets/package-search.js?v=__BUILD_COMMIT_SHORT__" defer></script>
+  </body>
+</html>

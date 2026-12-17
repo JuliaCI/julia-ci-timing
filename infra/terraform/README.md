@@ -68,6 +68,8 @@ weekly archives are what a new data volume restores) to
 `s3://<backup bucket>/runtime/latest.tar.gz`, create the Buildkite token
 parameter
 (`aws ssm put-parameter --name /ci-timing/buildkite-api-token --type SecureString --overwrite --value ...`),
+and the same for `/ci-timing/github-token`, a GitHub token without any permission
+(optional: without it the package search keeps the READMEs it has),
 set the repository variable `CI_TIMING_DEPLOY_ROLE_ARN` to the
 `github_deploy_role_arn` output, and run the deploy workflow.
 

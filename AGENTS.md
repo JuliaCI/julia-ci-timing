@@ -7,7 +7,7 @@ opportunities in JuliaLang/julia or JuliaCI/BaseBenchmarks.jl.
 
 ## Where the data lives
 
-The source of truth is a SQLite database on the site's host; the eleven
+The source of truth is a SQLite database on the site's host; the twelve
 `fetch_*.jl` scripts write to it every half hour (at :05 and :35 UTC), and
 `fetch_timing.jl`, `fetch_agents.jl` and `fetch_github.jl` also at :15, :25, :45
 and :55. `docs/querying.md` is the
@@ -343,6 +343,24 @@ a directory sets the table's filter (`vq`), which is all the state it keeps. Hov
 a row of the By commit table marks that report on the charts and the row, and draws it in the
 sunburst, from `api/coverage/commit/<sha>`. With nothing hovered the charts mark the report
 the sunburst and the table show.
+
+The package search (`/package-search`) finds registered packages by what they do. It is being
+tried out and will move to a domain of its own, so it is `noindex` and nothing links to it:
+keep it out of the navigation and `llms.txt` until then. `fetch_readmes.jl` keeps its tables
+(`pkg_info`, `pkg_readmes`, `pkg_vectors`, `pkg_fts`), from the registry, GitHub and
+JuliaRegistries/GeneralMetadata.jl (the registration dates); its header says when a package
+is looked up again. `src/search.jl` prepares the text, embeds it and ranks: a keyword score
+(FTS5's BM25) and a concept score (averaged word embeddings) are combined into `match`,
+so that either alone can make a good one, and `rank` adds a lift for popular packages. A
+descriptive name must not outrank a package that is not named after what it does, so names
+are left out of the embeddings and weigh no more than the description. `api/search` serves it uncached. The embeddings are
+in `data/search-model/`, which the image build makes; run `tools/search_model.jl` once for a
+checkout, without which only words match. After changing the text preparation or the model,
+raise `INDEX_VERSION`. `tools/eval_search.jl` scores the ranking on queries with known good
+answers: run it before and after a change, and add any query that comes out wrong. READMEs
+are untrusted, so the page sanitizes them (DOMPurify) before showing one. In its plot, match
+is the vertical axis so that a popular but poor match never stands out, and new
+packages are orange.
 
 Runtime benchmarks (the Benchmarks → Runtime tab, `/runtime`) come from `fetch_runtime.jl`, which
 records the artifacts of the `Runtime benchmarks` job (JuliaCI/julia-ci-benchmarks on the macOS aarch64 agent;

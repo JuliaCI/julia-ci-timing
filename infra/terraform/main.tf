@@ -44,7 +44,10 @@ locals {
   # read into the state file; only its ARN is derived here
   token_parameter     = "/${var.name_prefix}/buildkite-api-token"
   token_parameter_arn = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.token_parameter}"
-  image_parameter     = "/${var.name_prefix}/image-ref" # the deployed image, for a replacement host
+  # A GitHub token without any permission, for fetch_readmes.jl; filled the same way
+  github_token_parameter     = "/${var.name_prefix}/github-token"
+  github_token_parameter_arn = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.github_token_parameter}"
+  image_parameter            = "/${var.name_prefix}/image-ref" # the deployed image, for a replacement host
 
   site_hostname = var.site_hostname == null ? "" : trimspace(var.site_hostname)
   # What the host pulls until the first deploy replaces it
@@ -324,7 +327,7 @@ resource "aws_iam_role_policy" "app" {
       {
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
-        Resource = local.token_parameter_arn
+        Resource = [local.token_parameter_arn, local.github_token_parameter_arn]
       },
       {
         Effect   = "Allow"
@@ -481,25 +484,26 @@ locals {
     { for p, mode in local.plain_files : p => { mode = mode, content = file("${path.module}/files/${basename(p)}") } },
     {
       "/etc/ci-timing.host.env" = { mode = "0600", content = templatefile("${path.module}/files/host.env.tftpl", {
-        aws_region         = var.aws_region
-        datasette_port     = local.datasette_port
-        api_ports          = join(" ", local.api_ports)
-        data_mount_path    = local.data_mount_path
-        db_filename        = local.db_filename
-        export_dir         = local.export_dir
-        site_dir           = local.site_dir
-        image_ref          = local.initial_image_ref
-        ecr_repository_url = aws_ecr_repository.ingest.repository_url
-        runtime_uid        = local.runtime_uid
-        runtime_gid        = local.runtime_gid
-        backup_bucket_name = aws_s3_bucket.backups.bucket
-        backup_prefix      = local.backup_prefix
-        backup_archive_dir = local.backup_archive_dir
-        backup_latest_name = local.backup_latest_name
-        caddy_data_dir     = local.caddy_data_dir
-        caddy_config_dir   = local.caddy_config_dir
-        token_parameter    = local.token_parameter
-        image_parameter    = local.image_parameter
+        aws_region             = var.aws_region
+        datasette_port         = local.datasette_port
+        api_ports              = join(" ", local.api_ports)
+        data_mount_path        = local.data_mount_path
+        db_filename            = local.db_filename
+        export_dir             = local.export_dir
+        site_dir               = local.site_dir
+        image_ref              = local.initial_image_ref
+        ecr_repository_url     = aws_ecr_repository.ingest.repository_url
+        runtime_uid            = local.runtime_uid
+        runtime_gid            = local.runtime_gid
+        backup_bucket_name     = aws_s3_bucket.backups.bucket
+        backup_prefix          = local.backup_prefix
+        backup_archive_dir     = local.backup_archive_dir
+        backup_latest_name     = local.backup_latest_name
+        caddy_data_dir         = local.caddy_data_dir
+        caddy_config_dir       = local.caddy_config_dir
+        token_parameter        = local.token_parameter
+        github_token_parameter = local.github_token_parameter
+        image_parameter        = local.image_parameter
       }) }
       "/etc/caddy/Caddyfile" = { mode = "0644", content = templatefile("${path.module}/files/Caddyfile.tftpl", {
         public_ip       = aws_eip.site.public_ip

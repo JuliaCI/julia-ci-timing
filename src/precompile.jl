@@ -47,4 +47,7 @@ end
         end
         close(db)
     end
+    # What the search loaded must not be saved in the package image: the embeddings are mapped
+    # from their file, and the vectors are the fixture's
+    Search.MODEL[] = Search.VECTORS[] = nothing
 end

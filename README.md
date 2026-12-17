@@ -80,6 +80,8 @@ container image (`Dockerfile`):
     master build print about the manual: the public docstrings missing from it, the
     time of each Documenter stage, and the sizes of the search index, the largest pages
     and the uploaded HTML and PDF, from their logs like `fetch_sysimage.jl`
+  - `fetch_readmes.jl`: the registered packages and their READMEs, indexed for the
+    package search; READMEs need `GITHUB_TOKEN`
   - `fetch_packages.jl`: package-server download rollups, per package too,
     with names from the General registry
   - `fetch_agents.jl`: a snapshot of the connected Buildkite agents on every

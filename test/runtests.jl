@@ -133,6 +133,68 @@ end
     @test !haskey(builds[1106], :packages_changed)
 end
 
+@testset "package search" begin
+    s = CITiming.fixture_server()
+    get_json(target) = (r = CITiming.handle(s, HTTP.Request("GET", target, ["Accept-Encoding" => "gzip"])); (r.status, JSON3.read(body(r))))
+    names(q) = [String(r.name) for r in get_json("/api/search?q=$(HTTP.escapeuri(q))")[2].results]
+    @test first(names("flame graph of a profile")) == "FlameGraphs"
+    @test first(names("ticktock.jl")) == "TickTock"
+    # Its name in another form of the words, which is then the best match
+    @test get_json("/api/search?q=flame%20graphing")[2].results[1].match == 1
+    @test first(names("flame graphing")) == "FlameGraphs"
+    @test isempty(names(""))
+    # Nothing typed reaches the full-text query as syntax
+    for q in ("\"", "a AND", "name:x*", "(", "'; DROP TABLE pkg_info", "日本語", "-")
+        @test get_json("/api/search?q=$(HTTP.escapeuri(q))")[1] == 200
+    end
+    @test get_json("/api/search/readme/example")[2].name == "Example"
+    @test get_json("/api/search/readme/NoSuchPackage")[1] == 404
+
+    @test allequal(CITiming.Search.root.(["detection", "detector", "detecting", "detect"]))
+    @test allequal(CITiming.Search.root.(["plots", "plotting", "plotter"]))
+    @test allequal(CITiming.Search.root.(["optimization", "optimizer", "optimizing"]))
+    @test CITiming.Search.root("test") != CITiming.Search.root("text")
+    prose = CITiming.Search.readme_prose("""
+        # Example.jl
+        [![CI](https://x.org/ci.svg)](https://x.org)
+        Draws *things*, see [the docs](https://x.org).
+        ## Installation
+        add Example
+        ## Usage
+        ```julia
+        draw()
+        ```
+        Call it.
+        """)
+    @test prose == "Example.jl Draws things , see the docs. Usage Call it."
+
+    m = Module(:fetch_readmes)
+    Core.eval(m, :(include(x) = Base.include($m, x)))
+    Base.include(m, joinpath(ROOT, "fetch_readmes.jl"))
+    @test m.in_range(v"1.4.2", "1.2 - 1") && m.in_range(v"0.3.9", "0.3") && !m.in_range(v"2.0.0", "1.2 - 1") && !m.in_range(v"1.1.0", "1.2 - 1")
+    files = mktempdir() do dir
+        mkpath(joinpath(dir, "E", "Example"))
+        write(joinpath(dir, "Registry.toml"), "x = 1\n")
+        write(joinpath(dir, "E", "Example", "Versions.toml"), "y"^1500)
+        write(joinpath(dir, "E", "Example", "Compat.toml"), "z")
+        m.read_tarball(p -> basename(p) in m.REGISTRY_FILES, Tar.create(dir, IOBuffer()) |> seekstart)
+    end
+    @test files == Dict("Registry.toml" => "x = 1\n", "E/Example/Versions.toml" => "y"^1500)
+    # 14 weeks of downloads, newest first, beside a package that makes up most of the traffic
+    weeks = Dict("all" => fill(70000.0, 14), "up" => [fill(700.0, 4); fill(500.0, 4); fill(210.0, 6)],
+                 "release" => [700.0; fill(210.0, 13)], "from nothing" => [fill(700.0, 4); zeros(10)], "flat" => fill(700.0, 14))
+    rises = m.rising(weeks, fill(7, 14))
+    @test collect(keys(rises)) == ["up"] && 3 < rises["up"].times < 3.5 && length(rises["up"].weeks) == 14 && isapprox(rises["up"].weeks[end], 100; atol=1)
+    # A rise of everything is not one of any package
+    @test isempty(m.rising(Dict(k => v .* [fill(4, 4); ones(10)] for (k, v) in weeks if k in ("all", "flat")), fill(7, 14)))
+    @test isempty(m.rising(weeks, [fill(7, 8); zeros(Int, 6)]))
+    # Makie has no README of its own, and is what its repository is named after
+    makie = (; name="Makie", repo="https://github.com/MakieOrg/Makie.jl.git", subdir="Makie")
+    @test m.readme_paths(makie, m.README) == ["Makie/README.md"]
+    @test last(m.readme_paths(makie, m.OTHER_READMES)) == "README.md"
+    @test all(startswith("GLMakie/"), m.readme_paths((; makie..., name="GLMakie", subdir="GLMakie"), m.OTHER_READMES))
+end
+
 @testset "Datasette metadata" begin
     db = fixture_db()
     meta = JSON3.read(read(joinpath(ROOT, "db", "datasette-metadata.json"), String))

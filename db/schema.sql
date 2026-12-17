@@ -899,6 +899,46 @@ CREATE TABLE IF NOT EXISTS registry_packages (
 );
 CREATE INDEX IF NOT EXISTS registry_packages_name ON registry_packages (name);
 
+-- The package search (src/search.jl), kept by fetch_readmes.jl: every package of
+-- General that is not a JLL, with what GitHub says about its repository.
+CREATE TABLE IF NOT EXISTS pkg_info (
+    id              INTEGER PRIMARY KEY,
+    uuid            TEXT NOT NULL UNIQUE,
+    name            TEXT NOT NULL,
+    version         TEXT NOT NULL,           -- the latest registered one
+    repo            TEXT NOT NULL,
+    subdir          TEXT NOT NULL DEFAULT '',
+    dependents      INTEGER NOT NULL DEFAULT 0, -- packages whose latest version depends on it directly
+    downloads       REAL,                    -- user addresses a day, the mean over 30 days
+    rising          TEXT,                    -- for a clear rise in downloads, its size and the weeks behind it, as JSON
+    registered_at   TEXT,                    -- the day it entered General; 2018-08 to 2018-10 for those from before it
+    released_at     TEXT,                    -- the day of its latest version
+    description     TEXT,
+    topics          TEXT,                    -- space separated
+    stars           INTEGER,
+    archived        INTEGER,
+    pushed_at       TEXT,
+    fetched_version TEXT,                    -- the version when GitHub was last asked
+    fetched_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS pkg_info_name ON pkg_info (name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS pkg_readmes (
+    id         INTEGER PRIMARY KEY REFERENCES pkg_info (id),
+    readme_zst BLOB NOT NULL
+);
+
+-- Word embeddings as signed bytes, one per dimension: of the name, description
+-- and topics, and of the start of the README
+CREATE TABLE IF NOT EXISTS pkg_vectors (
+    id     INTEGER PRIMARY KEY REFERENCES pkg_info (id),
+    about  BLOB NOT NULL,
+    readme BLOB NOT NULL
+);
+
+-- The searched text, by pkg_info id as the rowid; readme is its prose alone
+CREATE VIRTUAL TABLE IF NOT EXISTS pkg_fts USING fts5(name, description, topics, readme, tokenize = 'porter unicode61 remove_diacritics 2');
+
 -- ~20k rows/day after filtering to successful package requests; upstream
 -- keeps 3 days, so this table is the only history there is.
 CREATE TABLE IF NOT EXISTS dl_packages (

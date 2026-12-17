@@ -76,6 +76,16 @@
         events 600
         window 1m
       }
+      # The package search answers any text, so a crawler could ask forever: this
+      # counts every client together. A page sends a few requests per search typed.
+      zone search {
+        match {
+          path /api/search /api/search/*
+        }
+        key static
+        events 600
+        window 1m
+      }
     }
     reverse_proxy ${api_upstreams} {
       lb_policy first
