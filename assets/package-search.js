@@ -29,6 +29,8 @@ const statsText = (r) =>
 const isNew = (r) => Boolean(r.registered_at) && Date.now() - new Date(r.registered_at) < 365.25 * 864e5;
 const month = (d) => new Date(d).toLocaleDateString("en", { year: "numeric", month: "short", timeZone: "UTC" });
 const datesText = (r) => `Registered ${!r.registered_at || r.registered_at < "2018-11" ? "2018 or earlier" : month(r.registered_at)}${r.released_at ? ` · latest release ${month(r.released_at)}` : ""}`;
+// A phone has no room for a README beside the results, so there a result opens its repository
+const phone = matchMedia("(max-width: 800px)");
 const FLOOR = 1 / 30; // one download in the 30 day window: the plot's left edge
 const logDl = (r) => Math.log10(Math.max(r.downloads || 0, FLOOR));
 
@@ -60,7 +62,7 @@ async function search() {
   if (!state.results.some((r) => r.name === state.open)) setOpen("");
   draw();
   $("list").scrollTop = 0;
-  if (state.open) rowOf(state.open).scrollIntoView({ block: "nearest" });
+  if (state.open) rowOf(state.open)?.scrollIntoView({ block: "nearest" });
 }
 
 // --- list --------------------------------------------------------------------
@@ -73,7 +75,7 @@ function drawList() {
     .map((r) => {
       const snippet = esc(r.snippet).replace(/\x02/g, "<mark>").replace(/\x03/g, "</mark>");
       const name = r.url ? `<a class="ps-name" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="Open its repository">${esc(r.name)}</a>` : `<span class="ps-name">${esc(r.name)}</span>`;
-      return `<li data-name="${esc(r.name)}" tabindex="0" title="Read its README here"><div class="ps-row">${name}${isNew(r) ? `<span class="ps-tag ps-tag-new" title="${datesText(r)}">new</span>` : ""}${r.rising ? `<span class="ps-tag ps-tag-rising" title="">↗ rising</span>` : ""}${r.archived ? '<span class="ps-tag" title="Its repository is archived">archived</span>' : ""}
+      return `<li data-name="${esc(r.name)}" tabindex="0" title="${phone.matches ? "Open its repository" : "Read its README here"}"><div class="ps-row">${name}${isNew(r) ? `<span class="ps-tag ps-tag-new" title="${datesText(r)}">new</span>` : ""}${r.rising ? `<span class="ps-tag ps-tag-rising" title="">↗ rising</span>` : ""}${r.archived ? '<span class="ps-tag" title="Its repository is archived">archived</span>' : ""}
         <span class="ps-stats">${r.stars == null ? "" : `<span title="Stars of its repository">${short(r.stars)} ★</span>`}<span class="ps-downloads" title="Unique user downloads a day, the mean over 30 days">${r.downloads >= 1 ? short(r.downloads) : r.downloads ? "&lt;1" : "0"}<i>/day</i></span></span></div>
         ${r.description || r.intro ? `<div class="ps-desc">${esc(r.description || r.intro)}</div>` : ""}${snippet ? `<div class="ps-snip">${snippet}</div>` : ""}</li>`;
     })
@@ -148,6 +150,7 @@ function draw() {
 // It covers the plot and leaves the list, so the results can be read one after another
 let readmeRequest;
 async function openReadme(name) {
+  if (phone.matches) return setOpen("");
   setOpen(name);
   if ($("readme").dataset.name === name) return highlightTerms();
   $("readme").dataset.name = name;
@@ -163,6 +166,12 @@ async function openReadme(name) {
     $("readme-head").innerHTML = `<b class="ps-readme-name">${esc(name)}</b>${CLOSE}`;
     $("readme-body").textContent = `Could not load the README (${e.message}).`;
   }
+}
+
+function pick(name) {
+  if (!phone.matches) return openReadme(name);
+  const { url } = state.results.find((r) => r.name === name);
+  if (url) open(url, "_blank", "noopener,noreferrer");
 }
 
 function setOpen(name) {
@@ -309,7 +318,7 @@ document.addEventListener("keydown", (e) => {
 function highlight(name, from) {
   for (const el of document.querySelectorAll("[data-name]")) el.classList.toggle("on", el.dataset.name === name);
   const r = !state.open && state.results.find((r) => r.name === name);
-  const mark = r && [...document.querySelectorAll(".ps-mark")].find((el) => el.dataset.name === name);
+  const mark = r && from && [...document.querySelectorAll(".ps-mark")].find((el) => el.dataset.name === name);
   const tip = $("tip");
   tip.hidden = !mark;
   if (!mark) return;
@@ -331,15 +340,16 @@ $("plot").addEventListener("click", (e) => {
   const name = nameAt(e);
   if (!name) return;
   rowOf(name).scrollIntoView({ block: "center" });
-  openReadme(name);
+  // On a phone the tap is too coarse to leave the page for
+  phone.matches ? highlight(name) : openReadme(name);
 });
 $("list").addEventListener("click", (e) => {
   const name = nameAt(e);
   if (!name || e.target.closest("a") || String(getSelection())) return;
-  state.open === name ? setOpen("") : openReadme(name);
+  state.open === name ? setOpen("") : pick(name);
 });
 $("list").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.tagName === "LI") openReadme(e.target.dataset.name);
+  if (e.key === "Enter" && e.target.tagName === "LI") pick(e.target.dataset.name);
 });
 $("list").addEventListener("pointerover", (e) => {
   if (e.pointerType === "touch") return;
@@ -367,19 +377,127 @@ $("to-top").addEventListener("click", () => {
   for (const el of [$("list"), window]) el.scrollTo({ top: 0, behavior: "smooth" });
 });
 
+// --- recent searches ---------------------------------------------------------
+
+// Kept in this browser only. The page searches while one types, so a search is remembered once
+// the typing stops for a while, on Enter, or when the search box is left.
+const RECENT = "package-search-recent";
+let typed = false, settled, draft = "";
+function recent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT));
+    return Array.isArray(list) ? list.filter((q) => typeof q === "string") : [];
+  } catch (e) {
+    return [];
+  }
+}
+function saveRecent(list) {
+  try {
+    list.length ? localStorage.setItem(RECENT, JSON.stringify(list.slice(0, 12))) : localStorage.removeItem(RECENT);
+  } catch (e) {}
+}
+function remember(done) {
+  clearTimeout(settled);
+  const q = state.q.trim();
+  if (typed && q) {
+    // A pause halfway through typing leaves a part of the query, which the rest replaces
+    const part = draft && q.startsWith(draft) ? draft : q;
+    saveRecent([q, ...recent().filter((r) => r !== part && r.toLowerCase() !== q.toLowerCase())]);
+    draft = q;
+  }
+  if (!done) return;
+  typed = false;
+  draft = "";
+}
+function choose(q) {
+  remember(true);
+  if ($("recent").contains(document.activeElement)) $("q").focus();
+  $("q").value = state.q = q;
+  typed = true;
+  remember(true);
+  showRecent(false);
+  clearTimeout(timer);
+  search();
+}
+function showRecent(show) {
+  const list = show ? recent() : [];
+  $("recent").hidden = !list.length;
+  $("recent").innerHTML = `<div class="ps-recent-head"><span>Recent searches, kept in this browser</span><button type="button" data-forget-all>Clear all</button></div>${list
+    .map((q) => `<div><button type="button" data-recent="${esc(q)}">${esc(q)}</button><button type="button" data-forget="${esc(q)}" aria-label="Forget ${esc(q)}" title="Forget this search">✕</button></div>`)
+    .join("")}`;
+}
+function forget(q) {
+  const at = recent().indexOf(q);
+  const keyboard = $("recent").contains(document.activeElement);
+  // Focus leaves the button before it is removed, so that the list stays open
+  $("q").focus();
+  // Otherwise leaving the box would remember the current search again
+  if (q === undefined || q === state.q.trim()) {
+    clearTimeout(settled);
+    typed = false;
+    draft = "";
+  }
+  saveRecent(q === undefined ? [] : recent().filter((r) => r !== q));
+  showRecent(true);
+  const rows = $("recent").querySelectorAll("[data-recent]");
+  if (keyboard) rows[Math.min(at, rows.length - 1)]?.focus();
+}
+
+$("recent").addEventListener("pointerdown", (e) => e.preventDefault());
+$("recent").addEventListener("click", (e) => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  if ("forgetAll" in button.dataset) forget();
+  else if ("forget" in button.dataset) forget(button.dataset.forget);
+  else choose(button.dataset.recent);
+});
+$("q").addEventListener("click", () => showRecent(true));
+const form = document.querySelector(".ps-form");
+form.addEventListener("focusout", (e) => {
+  if (form.contains(e.relatedTarget)) return;
+  remember(true);
+  showRecent(false);
+});
+form.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  const open = !$("recent").hidden;
+  const rows = [...$("recent").querySelectorAll("[data-recent]")];
+  const at = rows.indexOf(document.activeElement);
+  if (e.key === "Enter" && e.target === $("q")) {
+    remember(true);
+    return showRecent(false);
+  }
+  if (e.key === "Escape" && open) {
+    $("q").focus();
+    showRecent(false);
+  } else if (e.key === "ArrowDown" && !open && !state.open) {
+    showRecent(true);
+  } else if (e.key === "ArrowDown" && open) {
+    rows[Math.min(at + 1, rows.length - 1)].focus();
+  } else if (e.key === "ArrowUp" && open) {
+    (rows[at - 1] || $("q")).focus();
+  } else if (e.key === "Delete" && at >= 0) {
+    forget(rows[at].dataset.recent);
+  } else return;
+  e.preventDefault();
+  e.stopPropagation();
+});
+
 // --- page --------------------------------------------------------------------
 
 $("examples").innerHTML = EXAMPLES.map((q) => `<button type="button">${esc(q)}</button>`).join("");
 $("examples").addEventListener("click", (e) => {
-  if (e.target.tagName !== "BUTTON") return;
-  $("q").value = state.q = e.target.textContent;
-  search();
+  if (e.target.tagName === "BUTTON") choose(e.target.textContent);
 });
 $("q").value = state.q;
 $("q").addEventListener("input", (e) => {
   state.q = e.target.value;
   clearTimeout(timer);
   timer = setTimeout(search, 120);
+  typed = true;
+  clearTimeout(settled);
+  settled = setTimeout(remember, 2000);
+  showRecent(!state.q);
 });
 document.querySelector(".ps-sort").addEventListener("click", (e) => {
   if (!e.target.dataset.sort) return;
@@ -399,5 +517,7 @@ $("theme").addEventListener("click", () => {
     localStorage.setItem("theme", t);
   } catch (e) {}
 });
+$("plot-toggle").addEventListener("click", () => $("plot-toggle").setAttribute("aria-expanded", $("plot-toggle").getAttribute("aria-expanded") !== "true"));
+phone.addEventListener("change", draw);
 new ResizeObserver(drawPlot).observe($("plot"));
 search();

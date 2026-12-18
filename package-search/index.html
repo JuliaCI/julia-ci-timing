@@ -24,6 +24,7 @@
       <a class="ps-registry" href="https://github.com/JuliaRegistries/General" target="_blank" rel="noopener noreferrer" title="Searches the packages of Julia's General registry">General registry</a>
       <form class="ps-form" role="search" onsubmit="return false">
         <input id="q" type="search" placeholder="What do you need a package for?" aria-label="What do you need a package for?" autocomplete="off" spellcheck="false" maxlength="200" autofocus />
+        <div id="recent" class="ps-recent" role="group" aria-label="Recent searches" hidden></div>
       </form>
       <button class="btn btn-icon" id="theme" aria-label="Toggle theme">◑</button>
     </header>
@@ -42,6 +43,7 @@
         <ol id="list"></ol>
       </section>
       <section class="ps-plot" id="plot-panel">
+        <button type="button" class="ps-plot-toggle" id="plot-toggle" aria-expanded="false">Graph of match against downloads</button>
         <svg id="plot" role="img" aria-label="Search results by match and downloads. The same results are in the list."></svg>
         <div class="ps-legend">
           <span><i class="ps-key ps-key-new"></i>New: registered in the last year</span>
