@@ -5,7 +5,8 @@
 > PkgEval runs of the package ecosystem, TTFX (time to first X) of a set of package
 > tasks on every master build and open pull request, the size of the binary distribution
 > of master commits and open pull requests, package-server downloads, the Buildkite agents, and the
-> issues, pull requests and commits of JuliaLang/julia.
+> issues, pull requests and commits of JuliaLang/julia. It also has a search for finding a
+> registered Julia package by what it does.
 > Everything lives in one SQLite database. The web pages are a JavaScript app; read the
 > data in one of the four ways below instead of scraping them.
 
@@ -18,6 +19,11 @@ description; the list below is the routes an agent most often needs. All routes 
 and return JSON; use `curl --compressed`. Routes with a `since` parameter return all
 history without it, so pass it (`YYYY-MM-DD`). Responses carry an ETag: send it back as
 `If-None-Match` to get a 304 when nothing changed, or poll `/api/status` first.
+
+Finding a package to use:
+- `/api/search?q=read+a+spreadsheet&limit=10`: the packages of Julia's General registry (JLLs aside) that best match what you describe, best first, by word and by meaning: description, repository, stars, downloads a day, dependents, dates and the README passage that matched. `q` can be a task, a topic or a name. Without `limit` it lists 60, about 38 KB. Misspelt words are corrected (`corrected` is then what was searched for) unless you pass `literal=1`
+- `/api/search/readme/<Name>`: one package's README, as JSON, to check that it does what you need
+- All users together get 600 searches a minute, so search for what you need rather than in bulk
 
 Commits:
 - `/api/commit/<sha or PR number>`: everything for one master commit (CI jobs, TTFX and

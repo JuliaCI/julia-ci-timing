@@ -143,6 +143,7 @@ end
     @test get_json("/api/search?q=flame%20graphing")[2].results[1].match == 1
     @test first(names("flame graphing")) == "FlameGraphs"
     @test isempty(names(""))
+    @test length(names("julia")) > 1 && length(get_json("/api/search?q=julia&limit=1")[2].results) == 1
     # Nothing typed reaches the full-text query as syntax
     for q in ("\"", "a AND", "name:x*", "(", "'; DROP TABLE pkg_info", "日本語", "-")
         @test get_json("/api/search?q=$(HTTP.escapeuri(q))")[1] == 200

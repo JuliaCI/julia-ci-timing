@@ -345,8 +345,9 @@ sunburst, from `api/coverage/commit/<sha>`. With nothing hovered the charts mark
 the sunburst and the table show.
 
 The package search (`/package-search`) finds registered packages by what they do. It is being
-tried out and will move to a domain of its own, so it is `noindex` and nothing links to it:
-keep it out of the navigation and `llms.txt` until then. `fetch_readmes.jl` keeps its tables
+tried out and will move to a domain of its own, so it is `noindex` and the
+other pages do not link to it: keep it out of the navigation until then. `llms.txt` has its API, for
+agents. `fetch_readmes.jl` keeps its tables
 (`pkg_info`, `pkg_readmes`, `pkg_vectors`, `pkg_fts`), from the registry, GitHub and
 JuliaRegistries/GeneralMetadata.jl (the registration dates); its header says when a package
 is looked up again. `src/search.jl` prepares the text, embeds it and ranks: a keyword score

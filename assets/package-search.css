@@ -38,6 +38,9 @@ body.ps-page { display: flex; flex-direction: column; background: var(--color-ca
 .ps-empty > :not(.ps-intro) { display: none; }
 .ps-empty .ps-intro { display: block; max-width: 620px; margin: 12vh auto 0; padding: 0 20px; text-align: center; }
 .ps-intro p { font-size: 17px; line-height: 1.5; color: var(--color-fg-muted); }
+.ps-intro .ps-api { margin-top: 48px; font-size: 13px; overflow-wrap: anywhere; }
+.ps-api a { color: var(--color-accent-fg); }
+.ps-api code { font-family: var(--font-mono); font-size: 0.92em; }
 .ps-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 22px; }
 .ps-examples button, .ps-sort button { font: inherit; cursor: pointer; color: var(--color-fg-default); }
 .ps-examples button { font-size: 14px; padding: 6px 13px; border-radius: 16px; border: 1px solid var(--color-border-default); background: var(--color-canvas-subtle); }

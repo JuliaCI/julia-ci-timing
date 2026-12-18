@@ -400,9 +400,12 @@ const ROUTES = [
     Route("downloads/top", ["days" => "window in days, 7 by default", CLIENT],
           "The 50 most requested packages over the window.",
           (db, _, p) -> Render.download_top(db; days=days_param(p, 7), client=client_param(p))),
-    Route("search", ["q" => "what the package should do, in words", "literal" => "1 to search for q as it is spelt"],
+    Route("search", ["q" => "what the package should do, in words: a task (read a spreadsheet), a topic or a name", "limit" => "packages to list, 60 by default and at most; 10 are about 6 KB", "literal" => "1 to search for q as it is spelt"],
           "The registered packages (JLLs aside) that best match q, up to 60, by their name, description, topics and README: by word and by meaning. match is relative to the best result (1), rank is match with a lift for popular packages and orders the list, downloads the user addresses a day over 30 days, dependents the packages depending on it directly, rising its downloads a day before (two to three months ago) and now, how many times as many that is, and each week's, oldest first, all scaled to the traffic of the last 4 weeks (null unless it clearly rose), registered_at the day it entered the registry (which took in the older ones between 2018-08 and 2018-10), released_at the day of its latest version, snippet the README passage that matched with \\u0002 and \\u0003 around the words, and intro the start of the README of a package without a description. When q has a word that no package has but many have a close one, corrected is q with its spelling corrected, which was then searched for instead. suggested is a correction that was not applied, as some package does have the word. Both are null otherwise.",
-          (db, _, p) -> Search.search(db, get(p, "q", ""); literal=get(p, "literal", "") == "1")),
+          function (db, _, p)
+              limit = cursor(p, "limit")
+              Search.search(db, get(p, "q", ""); limit=limit == 0 ? 60 : min(limit, 60), literal=get(p, "literal", "") == "1")
+          end),
     Route("search/readme/<name>", [],
           "One registered package with its README as of the last look at its repository (after each release, and about monthly). markdown is false for another markup, and cut is true when only the first 60,000 characters are kept.",
           (db, a, _) -> Search.readme(db, a[1])),
