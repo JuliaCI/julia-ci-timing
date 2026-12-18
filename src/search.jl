@@ -224,6 +224,9 @@ end
 # ingest pushes them out of memory, so the server keeps reading them through to have them there.
 function keep_in_memory(db)
     vectors(db)
+    # They hardly change, so once is enough
+    words = WORDS[]
+    (words === nothing || words.file != String(db.file) || isempty(words.packages)) && (WORDS[] = load_words(db))
     for sql in ("SELECT instr(block, x'00') FROM pkg_fts_data", "SELECT instr(c3, char(1)) FROM pkg_fts_content", "SELECT length(sz) FROM pkg_fts_docsize",
                 "SELECT instr(description, char(1)) FROM pkg_info")
         # A row at a time, as the garbage collector waits for each call into SQLite
@@ -242,6 +245,129 @@ function similarities(vs::Embeddings, q::Vector{Float32})
         scores[i] = s * vs.scales[i]
     end
     return scores
+end
+
+# --- spelling ----------------------------------------------------------------
+
+# The words of every package's text, with the number of packages that have each
+struct Words
+    file::String
+    packages::Dict{String,Int}
+    names::Set{String}            # those in a package's name
+    by_length::Vector{Vector{String}}   # the ones a misspelt word can be corrected to
+end
+
+const WORDS = Ref{Union{Nothing,Words}}(nothing)
+# Shorter words have too many others close to them to guess which was meant
+const MIN_WORD = 4
+const WORD = r"[\p{L}\p{N}]+"
+const MAX_WORD = 30
+# A word is worth correcting to when it is in this many packages, or in a name
+const COMMON_WORD = 5
+# A word that some package has may be a rare but right one ("posynomial"), so it is
+# not corrected by itself. When a close one is this many times as common, that is suggested.
+# Short words are often near an unrelated one.
+const MISSPELT_RATIO = 60
+const MISSPELT_LENGTH = 7
+
+isword(c::UInt8) = UInt8('a') <= c <= UInt8('z') || UInt8('0') <= c <= UInt8('9') || c >= 0x80
+
+# Calls f with each word of a lower case text that is made of the letters a to z
+function each_word(f, text::String)
+    b = codeunits(text)
+    i, n = 1, length(b)
+    @inbounds while i <= n
+        isword(b[i]) || (i += 1; continue)
+        j, plain = i, true
+        while j <= n && isword(b[j])
+            plain &= UInt8('a') <= b[j] <= UInt8('z')
+            j += 1
+        end
+        plain && MIN_WORD <= j - i <= MAX_WORD && f(SubString(text, i, j - 1))
+        i = j
+    end
+end
+
+function load_words(db)
+    seen = Dict{String,Tuple{Int,Int}}()    # the count, and the last package counted
+    names = Set{String}()
+    for r in DBInterface.execute(db, "SELECT id, c0, c1 || ' ' || c2 || ' ' || c3 AS text FROM pkg_fts_content")
+        id = r.id::Int
+        count(w) = ((n, last) = get(seen, w, (0, 0)); last == id || (seen[w] = (n + 1, id)))
+        each_word(w -> (push!(names, w); count(w)), lowercase(str(r.c0)))
+        each_word(count, lowercase(str(r.text)))
+    end
+    by_length = [String[] for _ in 1:MAX_WORD]
+    for (w, (n, _)) in seen
+        (n >= COMMON_WORD || w in names) && push!(by_length[length(w)], w)
+    end
+    return Words(String(db.file), Dict(w => n for (w, (n, _)) in seen), names, by_length)
+end
+
+# How many letters were left out, added, changed or swapped with the next one between two
+# words, or more than `most`
+function typos(a::AbstractString, b::AbstractString, most)
+    x, y = codeunits(a), codeunits(b)
+    abs(length(x) - length(y)) > most && return most + 1
+    before, last, row = zeros(Int, length(y) + 1), collect(0:length(y)), zeros(Int, length(y) + 1)
+    for i in eachindex(x)
+        row[1] = i
+        for j in eachindex(y)
+            d = min(last[j] + (x[i] != y[j]), last[j+1] + 1, row[j] + 1)
+            i > 1 && j > 1 && x[i] == y[j-1] && x[i-1] == y[j] && (d = min(d, before[j-1] + 1))
+            row[j+1] = d
+        end
+        minimum(row) > most && return most + 1
+        before, last, row = last, row, before
+    end
+    return last[end]
+end
+
+# How alike two words are in the ways people slip: a doubled letter or two swapped
+squeezed(w) = replace(w, r"(.)\1" => s"\1")
+same_letters(a, b) = squeezed(a) == squeezed(b) || (length(a) == length(b) && sort!(collect(a)) == sort!(collect(b)))
+
+# The word that a misspelt one was probably meant to be and the number of packages with the
+# misspelt one (20 for more), or nothing
+function respell(db, words::Words, word; unfinished=false)
+    (MIN_WORD <= length(word) <= MAX_WORD && all(in('a':'z'), word)) || return nothing
+    (word in STOPWORDS || word in words.names) && return nothing
+    m = model()
+    m !== nothing && haskey(m.vocab, word) && return nothing
+    # Another form of a known word is known, and so is a package added since the words were read
+    known = get(words.packages, word, 0)
+    known < 20 && (known = max(known, length(Store.query(db, "SELECT rowid FROM pkg_fts WHERE pkg_fts MATCH ? LIMIT 20", (fts_query((word,)),)))))
+    known >= (length(word) < MISSPELT_LENGTH ? 1 : 20) && return nothing
+    unfinished && any(ws -> any(startswith(word), ws), @view words.by_length[length(word)+1:end]) && return nothing
+    most = length(word) < 8 || known > 0 ? 1 : 2
+    best, best_score = nothing, -Inf
+    for len in max(MIN_WORD, length(word) - most):min(MAX_WORD, length(word) + most), w in words.by_length[len]
+        n = words.packages[w]
+        n >= MISSPELT_RATIO * known || continue
+        d = typos(word, w, most)
+        d <= most || continue
+        # People rarely get the first letter wrong, and one slip is far likelier than two
+        score = log(n) - 5d - 3 * (first(w) != first(word)) + 2 * same_letters(w, word)
+        score > best_score && ((best, best_score) = (w, score))
+    end
+    return best === nothing ? nothing : (; word=best, known)
+end
+
+# The query with its misspelt words corrected. It is to be searched for when one of them is in
+# no package, as the others are then likely misspelt too, and only suggested otherwise.
+function respelt(db, q)
+    none = (; corrected=nothing, suggested=nothing)
+    words = WORDS[]
+    (words === nothing || words.file != String(db.file)) && return none
+    fixes = Dict{String,@NamedTuple{word::String, known::Int}}()
+    for m in eachmatch(WORD, q)
+        # The last word may still be being typed
+        fix = respell(db, words, lowercase(m.match); unfinished=m.offset + ncodeunits(m.match) > ncodeunits(q))
+        fix === nothing || (fixes[m.match] = fix)
+    end
+    isempty(fixes) && return none
+    fixed = replace(q, WORD => w -> haskey(fixes, w) ? fixes[w].word : w)
+    return any(f -> f.known == 0, values(fixes)) ? (; corrected=fixed, suggested=nothing) : (; corrected=nothing, suggested=fixed)
 end
 
 # --- query -------------------------------------------------------------------
@@ -264,7 +390,7 @@ const POPULARITY_WEIGHT = 0.4
 const MIN_MATCH = 0.4
 
 function query_terms(q)
-    words = [lowercase(m.match) for m in eachmatch(r"[\p{L}\p{N}]+", replace(q, r"\.jl\b" => ""))]
+    words = [lowercase(m.match) for m in eachmatch(WORD, replace(q, r"\.jl\b" => ""))]
     kept = filter(w -> !(w in STOPWORDS), words)
     return isempty(kept) ? words : kept
 end
@@ -366,10 +492,13 @@ package_row(r) = (; r.name, r.version, url=repo_url(r.repo), r.subdir, descripti
 
 const INFO = "i.name, i.version, i.repo, i.subdir, i.description, i.topics, i.stars, i.archived, i.downloads, i.rising, i.dependents, i.pushed_at, i.registered_at, i.released_at"
 
-function search(db, q; limit=60)
-    q = String(first(strip(q), MAX_QUERY))
+# With `literal`, the query is searched for as it is spelt
+function search(db, q; limit=60, literal=false)
+    asked = String(first(strip(q), MAX_QUERY))
+    spelling = literal ? (; corrected=nothing, suggested=nothing) : respelt(db, asked)
+    q = something(spelling.corrected, asked)
     top = isempty(q) ? Tuple{Int,Float64,Float64}[] : ranked(db, q; limit)
-    isempty(top) && return (; query=q, results=[])
+    isempty(top) && return (; query=asked, spelling..., results=[])
     ids = join(first.(top), ',')
     info = Dict(r.id => r for r in Store.query(db, "SELECT i.id, $INFO, substr(f.readme, 1, 200) AS intro FROM pkg_info i JOIN pkg_fts f ON f.rowid = i.id WHERE i.id IN ($ids)"))
     # The README passage that matched, with \x02 and \x03 around the words
@@ -382,7 +511,7 @@ function search(db, q; limit=60)
         (; package_row(r)..., match=round(match; digits=4), rank=round(rank; digits=4), snippet=occursin('\x02', passage) ? passage : "",
            intro=isempty(str(r.description)) ? str(r.intro) : "")
     end
-    return (; query=q, results)
+    return (; query=asked, spelling..., results)
 end
 
 # The most fetch_readmes.jl keeps of a README, in characters

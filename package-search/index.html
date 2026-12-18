@@ -24,6 +24,7 @@
       <a class="ps-registry" href="https://github.com/JuliaRegistries/General" target="_blank" rel="noopener noreferrer" title="Searches the packages of Julia's General registry">General registry</a>
       <form class="ps-form" role="search" onsubmit="return false">
         <input id="q" type="search" placeholder="What do you need a package for?" aria-label="What do you need a package for?" autocomplete="off" spellcheck="false" maxlength="200" autofocus />
+        <div id="marks" class="ps-marks" aria-hidden="true"></div>
         <div id="recent" class="ps-recent" role="group" aria-label="Recent searches" hidden></div>
       </form>
       <button class="btn btn-icon" id="theme" aria-label="Toggle theme">◑</button>
@@ -34,6 +35,7 @@
         <div class="ps-examples" id="examples"></div>
       </section>
       <section class="ps-list-panel" id="list-panel">
+        <p class="ps-spelling" id="spelling" aria-live="polite" hidden></p>
         <div class="ps-list-head">
           <span class="ps-count"><span id="count" aria-live="polite"></span><button type="button" id="to-top" hidden>↑ Back to top</button></span>
           <span class="ps-sort" role="group" aria-label="Sort by">

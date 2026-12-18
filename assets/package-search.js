@@ -8,7 +8,7 @@ const SORTS = {
   popular: (a, b) => (b.downloads || 0) - (a.downloads || 0),
 };
 const params = new URLSearchParams(location.search);
-const state = { q: params.get("q") || "", open: params.get("p") || "", sort: SORTS[params.get("sort")] ? params.get("sort") : "best", results: [] };
+const state = { q: params.get("q") || "", open: params.get("p") || "", sort: SORTS[params.get("sort")] ? params.get("sort") : "best", corrected: "", literal: params.get("literal") === "1", results: [] };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
@@ -43,18 +43,22 @@ async function search() {
   const q = state.q.trim();
   const url = new URL(location.href);
   q ? url.searchParams.set("q", q) : url.searchParams.delete("q");
+  q && state.literal ? url.searchParams.set("literal", "1") : url.searchParams.delete("literal");
   state.sort === "best" ? url.searchParams.delete("sort") : url.searchParams.set("sort", state.sort);
   history.replaceState(null, "", url);
   document.title = q ? `${q} · Julia package search` : "Julia package search";
   $("main").classList.toggle("ps-empty", !q);
   if (!q) return setOpen("");
   try {
-    const r = await fetch(`../api/search?q=${encodeURIComponent(q)}`, { signal: request.signal });
+    const r = await fetch(`../api/search?q=${encodeURIComponent(q)}${state.literal ? "&literal=1" : ""}`, { signal: request.signal });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    state.results = (await r.json()).results;
+    const found = await r.json();
+    state.results = found.results;
+    drawSpelling(q, found);
   } catch (e) {
     if (e.name === "AbortError") return;
     state.results = [];
+    drawSpelling(q, {});
     draw();
     $("count").textContent = `The search failed (${e.message})`;
     return;
@@ -64,6 +68,35 @@ async function search() {
   $("list").scrollTop = 0;
   if (state.open) rowOf(state.open)?.scrollIntoView({ block: "nearest" });
 }
+
+// What the search made of a misspelt query, and the way to have it otherwise
+function drawSpelling(q, { corrected, suggested }) {
+  state.corrected = corrected || "";
+  const button = (q, literal) => `<button type="button" data-q="${esc(q)}"${literal ? " data-literal" : ""}>${esc(q)}</button>`;
+  $("spelling").innerHTML = (corrected ? `Showing results for <b>"${markChanged(corrected, q)}"</b>. Search instead for ${button(q, true)}.` : "") + (suggested ? `Did you mean ${button(suggested)}?` : "");
+  $("spelling").hidden = !corrected && !suggested;
+  drawMarks();
+  if (!corrected) return;
+  // The misspelt one may have been remembered before the answer came
+  const list = recent();
+  if (list.includes(q)) saveRecent([...new Set(list.map((r) => (r === q ? corrected : r)))]);
+}
+// A correction changes words and nothing between them, so the words of both pair up
+const WORD = /[\p{L}\p{N}]+/gu;
+function markChanged(text, other) {
+  const words = other.match(WORD);
+  let i = 0;
+  return esc(text.replace(WORD, (w) => (w === words[i++] ? w : `\x02${w}\x03`))).replace(/\x02/g, "<u>").replace(/\x03/g, "</u>");
+}
+function drawMarks() {
+  $("marks").innerHTML = state.corrected ? markChanged($("q").value, state.corrected) : "";
+  $("marks").scrollLeft = $("q").scrollLeft;
+}
+$("q").addEventListener("scroll", () => ($("marks").scrollLeft = $("q").scrollLeft));
+$("spelling").addEventListener("click", (e) => {
+  const { q, literal } = e.target.dataset;
+  if (q) choose(q, literal !== undefined);
+});
 
 // --- list --------------------------------------------------------------------
 
@@ -269,7 +302,7 @@ const COMMON = new Set("the and for with from into that this what when how why o
 function highlightTerms() {
   if (!window.Highlight || !CSS.highlights) return;
   CSS.highlights.delete("query");
-  const words = (state.q.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter((w) => !COMMON.has(w));
+  const words = ((state.corrected || state.q).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter((w) => !COMMON.has(w));
   if (!state.open || !words.length) return;
   const stems = words.map((w) => (w.length > 5 ? w.replace(/(ings?|ers?|ed|es|s|e)$/, "") : w.replace(/s$/, "")));
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${stems.join("|")})[\\p{L}]*`, "giu");
@@ -382,7 +415,7 @@ $("to-top").addEventListener("click", () => {
 // Kept in this browser only. The page searches while one types, so a search is remembered once
 // the typing stops for a while, on Enter, or when the search box is left.
 const RECENT = "package-search-recent";
-let typed = false, settled, draft = "";
+let typed = false, settled, draft;
 function recent() {
   try {
     const list = JSON.parse(localStorage.getItem(RECENT));
@@ -398,21 +431,25 @@ function saveRecent(list) {
 }
 function remember(done) {
   clearTimeout(settled);
-  const q = state.q.trim();
-  if (typed && q) {
+  const asked = state.q.trim();
+  if (typed && asked) {
+    const q = state.corrected || asked;
     // A pause halfway through typing leaves a part of the query, which the rest replaces
-    const part = draft && q.startsWith(draft) ? draft : q;
+    const part = draft && asked.startsWith(draft.asked) ? draft.q : q;
     saveRecent([q, ...recent().filter((r) => r !== part && r.toLowerCase() !== q.toLowerCase())]);
-    draft = q;
+    draft = { asked, q };
   }
   if (!done) return;
   typed = false;
-  draft = "";
+  draft = undefined;
 }
-function choose(q) {
+function choose(q, literal = false) {
   remember(true);
+  state.corrected = "";
+  state.literal = literal;
   if ($("recent").contains(document.activeElement)) $("q").focus();
   $("q").value = state.q = q;
+  drawMarks();
   typed = true;
   remember(true);
   showRecent(false);
@@ -435,7 +472,7 @@ function forget(q) {
   if (q === undefined || q === state.q.trim()) {
     clearTimeout(settled);
     typed = false;
-    draft = "";
+    draft = undefined;
   }
   saveRecent(q === undefined ? [] : recent().filter((r) => r !== q));
   showRecent(true);
@@ -495,6 +532,9 @@ $("q").addEventListener("input", (e) => {
   clearTimeout(timer);
   timer = setTimeout(search, 120);
   typed = true;
+  state.corrected = "";
+  state.literal = false;
+  drawMarks();
   clearTimeout(settled);
   settled = setTimeout(remember, 2000);
   showRecent(!state.q);

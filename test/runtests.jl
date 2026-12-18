@@ -150,6 +150,15 @@ end
     @test get_json("/api/search/readme/example")[2].name == "Example"
     @test get_json("/api/search/readme/NoSuchPackage")[1] == 404
     @test CITiming.withdb(CITiming.Search.keep_in_memory, s) === nothing
+    # A misspelt word is corrected, unless that is turned down
+    misspelt = get_json("/api/search?q=flame%20grpahs")[2]
+    @test misspelt.query == "flame grpahs" && misspelt.corrected == "flame graphs" && misspelt.results[1].name == "FlameGraphs"
+    @test get_json("/api/search?q=flame%20grpahs&literal=1")[2].corrected === nothing
+    @test get_json("/api/search?q=flame%20graphs")[2].corrected === nothing
+    @test get_json("/api/search?q=FlameGrpahs.jl")[2].corrected == "flamegraphs.jl"
+    # The last word may be one that is still being typed
+    @test get_json("/api/search?q=flame%20grap")[2].corrected === nothing
+    @test [CITiming.Search.typos("graph", w, 2) for w in ("graph", "grpah", "grap", "graaph", "grave", "plots")] == [0, 1, 1, 1, 2, 3]
     # A search does not wait for the pages being rendered
     foreach(_ -> Base.acquire(CITiming.RENDERS), 1:2)
     search_task = @async names("flame graph")
