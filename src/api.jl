@@ -641,11 +641,16 @@ gzip(bytes) = Store.transcode_with(GzipCompressor(level=6), bytes)
 zstd(bytes) = Store.transcode_with(ZstdCompressor(level=9), bytes)
 compress(bytes) = (gzip(bytes), zstd(bytes))
 
+# A large page takes seconds to render. At most two at once, so that the server's third
+# thread is free for the searches, which are quick and waited for as they are typed.
+const RENDERS = Base.Semaphore(2)
+
 function render_compressed(s::Server, segments, params)
-    return offload() do
+    work() = offload() do
         value = withdb(db -> render(db, segments, params), s)
         value === nothing ? nothing : compress(Vector{UInt8}(JSON3.write(value)))
     end
+    return segments[1:min(1, end)] == ["search"] ? work() : Base.acquire(work, RENDERS)
 end
 
 target_key(target) = split_target(target)[1]

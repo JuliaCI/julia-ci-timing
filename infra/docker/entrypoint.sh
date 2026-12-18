@@ -99,7 +99,8 @@ case "${1:-ingest}" in
     ;;
   api)
     # The site's API (db/serve.jl); CI_TIMING_DB names the database
-    shift; exec julia --color=no --project /app/db/serve.jl --host 0.0.0.0 "$@"
+    # The third thread is for the searches (RENDERS in src/api.jl)
+    shift; exec julia --threads=3 --color=no --project /app/db/serve.jl --host 0.0.0.0 "$@"
     ;;
   julia)
     shift; exec julia --project "$@"

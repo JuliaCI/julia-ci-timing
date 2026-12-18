@@ -150,6 +150,11 @@ end
     @test get_json("/api/search/readme/example")[2].name == "Example"
     @test get_json("/api/search/readme/NoSuchPackage")[1] == 404
     @test CITiming.withdb(CITiming.Search.keep_in_memory, s) === nothing
+    # A search does not wait for the pages being rendered
+    foreach(_ -> Base.acquire(CITiming.RENDERS), 1:2)
+    search_task = @async names("flame graph")
+    @test timedwait(() -> istaskdone(search_task), 10) === :ok
+    foreach(_ -> Base.release(CITiming.RENDERS), 1:2)
 
     @test allequal(CITiming.Search.root.(["detection", "detector", "detecting", "detect"]))
     @test allequal(CITiming.Search.root.(["plots", "plotting", "plotter"]))
