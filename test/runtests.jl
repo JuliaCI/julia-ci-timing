@@ -180,9 +180,9 @@ end
     asked = "find out why my code is slow"
     r = only(filter(r -> r.name == "FlameGraphs", Search.search(db, asked).results))
     @test r.question == (; title="Why is \"my\" code so slow?", url="https://stackoverflow.com/q/1")
-    score(; kw...) = sum((s for (id, s, _) in Search.ranked(db, asked; kw...) if id == ids["FlameGraphs"]); init=0.0)
-    @test score() > score(; answer_weight=0)
-    @test first(Search.search(db, "race car").results).name == "TickTock"
+    score(q, name; kw...) = sum((s for (id, s, _) in Search.ranked(db, q; kw...) if id == ids[name]); init=0.0)
+    @test score(asked, "FlameGraphs") > score(asked, "FlameGraphs"; answer_weight=0)
+    @test score("race car", "TickTock") > score("race car", "TickTock"; mention_weight=0)
     # A database from before these tables
     foreach(t -> DBInterface.execute(db, "DROP TABLE $t"), ("pkg_answers", "pkg_mentions", "pkg_questions"))
     Search.QUESTIONS[] = nothing
