@@ -1,7 +1,7 @@
 // The package search page: the query goes to api/search, and its results are drawn as a
 // scatter of match against downloads and as a list, linked on hover.
 const $ = (id) => document.getElementById(id);
-const EXAMPLES = ["find out why my code is slow", "read a spreadsheet", "solve differential equations", "compute gradients of my function", "draw maps with coastlines", "save variables to disk"];
+const EXAMPLES = ["automatic differentiation", "linear programming", "fast fourier transform", "symbolic algebra", "units of measurement", "call python"];
 const SORTS = {
   best: (a, b) => b.rank - a.rank,
   match: (a, b) => b.match - a.match,
