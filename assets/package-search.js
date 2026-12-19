@@ -100,6 +100,26 @@ $("spelling").addEventListener("click", (e) => {
 
 // --- list --------------------------------------------------------------------
 
+const insteadText = (r) => (r.deprecated.alternative ? `<a class="ps-instead" href="?q=${encodeURIComponent(r.deprecated.alternative)}" data-search="${esc(r.deprecated.alternative)}">Use ${esc(r.deprecated.alternative)} instead</a>` : "");
+
+// The reason is untrusted Markdown, of which only the links are kept
+function reasonText(reason) {
+  const box = document.createElement("div");
+  box.append(DOMPurify.sanitize(marked.parseInline(reason), { RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: ["a", "code"], ALLOWED_ATTR: ["href"] }));
+  for (const a of box.querySelectorAll("a")) {
+    a.target = "_blank";
+    a.rel = "nofollow noopener noreferrer";
+  }
+  return box.innerHTML;
+}
+
+document.addEventListener("click", (e) => {
+  const link = e.target.closest?.("[data-search]");
+  if (!link || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  choose(link.dataset.search);
+});
+
 function drawList() {
   const rows = [...state.results].sort(SORTS[state.sort]);
   $("count").textContent = rows.length ? `${rows.length} closest packages in General` : "Nothing matches";
@@ -107,10 +127,10 @@ function drawList() {
   $("list").innerHTML = rows
     .map((r) => {
       const snippet = esc(r.snippet).replace(/\x02/g, "<mark>").replace(/\x03/g, "</mark>");
-      const name = r.url ? `<a class="ps-name" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="Open its repository">${esc(r.name)}</a>` : `<span class="ps-name">${esc(r.name)}</span>`;
-      return `<li data-name="${esc(r.name)}" tabindex="0" title="${phone.matches ? "Open its repository" : "Read its README here"}"><div class="ps-row">${name}${isNew(r) ? `<span class="ps-tag ps-tag-new" title="${datesText(r)}">new</span>` : ""}${r.rising ? `<span class="ps-tag ps-tag-rising" title="">↗ rising</span>` : ""}${r.archived ? '<span class="ps-tag" title="Its repository is archived">archived</span>' : ""}
+      const name = r.url ? `<a class="ps-name" href="${esc(r.url)}" target="_blank" rel="nofollow noopener noreferrer" title="Open its repository">${esc(r.name)}</a>` : `<span class="ps-name">${esc(r.name)}</span>`;
+      return `<li data-name="${esc(r.name)}" tabindex="0" title="${phone.matches ? "Open its repository" : "Read its README here"}"><div class="ps-row">${name}${isNew(r) ? `<span class="ps-tag ps-tag-new" title="${datesText(r)}">new</span>` : ""}${r.rising ? `<span class="ps-tag ps-tag-rising" title="">↗ rising</span>` : ""}${r.archived ? '<span class="ps-tag" title="Its repository is archived">archived</span>' : ""}${r.deprecated ? `<span class="ps-tag" title="General marks it as deprecated">deprecated</span>` : ""}
         <span class="ps-stats">${r.stars == null ? "" : `<span title="Stars of its repository">${short(r.stars)} ★</span>`}<span class="ps-downloads" title="Unique user downloads a day, the mean over 30 days">${r.downloads >= 1 ? short(r.downloads) : r.downloads ? "&lt;1" : "0"}<i>/day</i></span></span></div>
-        ${r.description || r.intro ? `<div class="ps-desc">${esc(r.description || r.intro)}</div>` : ""}${snippet ? `<div class="ps-snip">${snippet}</div>` : ""}</li>`;
+        ${r.deprecated?.alternative ? `<div>${insteadText(r)}</div>` : ""}${r.description || r.intro ? `<div class="ps-desc">${esc(r.description || r.intro)}</div>` : ""}${snippet ? `<div class="ps-snip">${snippet}</div>` : ""}</li>`;
     })
     .join("");
 }
@@ -226,9 +246,9 @@ const hostName = (url) => ({ "github.com": "GitHub", "gitlab.com": "GitLab", "co
 
 function showReadme(r) {
   const updated = r.registered_at || r.released_at ? `<div class="ps-readme-stats">${datesText(r)}</div>` : "";
-  $("readme-head").innerHTML = `<div><b class="ps-readme-name">${esc(r.name)}</b> <span class="ps-version">${esc(r.version)}</span>${r.archived ? ' <span class="ps-tag">archived</span>' : ""}
-    <div class="ps-readme-stats">${statsText(r)}</div>${updated}${r.rising ? `<div class="ps-readme-stats">${risingText(r)}</div>` : ""}</div>
-    ${r.url ? `<a class="btn ps-repo" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open on ${esc(hostName(r.url))} ↗</a>` : ""}${CLOSE}`;
+  $("readme-head").innerHTML = `<div><b class="ps-readme-name">${esc(r.name)}</b> <span class="ps-version">${esc(r.version)}</span>${r.archived ? ' <span class="ps-tag">archived</span>' : ""}${r.deprecated ? ` <span class="ps-tag">deprecated</span> ${insteadText(r)}` : ""}
+    <div class="ps-readme-stats">${statsText(r)}</div>${r.deprecated?.reason ? `<div class="ps-readme-stats">${reasonText(r.deprecated.reason)}</div>` : ""}${updated}${r.rising ? `<div class="ps-readme-stats">${risingText(r)}</div>` : ""}</div>
+    ${r.url ? `<a class="btn ps-repo" href="${esc(r.url)}" target="_blank" rel="nofollow noopener noreferrer">Open on ${esc(hostName(r.url))} ↗</a>` : ""}${CLOSE}`;
   const body = $("readme-body");
   body.classList.toggle("ps-plain", !r.markdown);
   if (!r.readme) body.innerHTML = `<p class="ps-muted">${r.description ? `${esc(r.description)}</p><p class="ps-muted">` : ""}No README was found for this package.</p>`;
@@ -290,7 +310,7 @@ function renderMarkdown(r) {
     else {
       a.href = url;
       a.target = "_blank";
-      a.rel = "noopener noreferrer";
+      a.rel = "nofollow noopener noreferrer";
     }
   }
   for (const p of root.querySelectorAll("p")) if (!p.textContent.trim() && !p.children.length) p.remove();

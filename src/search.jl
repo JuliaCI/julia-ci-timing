@@ -605,6 +605,21 @@ function named(db, q, terms)
     return exact, forms
 end
 
+# A deprecated package comes just after the one to use instead, which takes its place when that
+# is the better one, unless it was asked for by its exact name
+function alternatives_first!(rows, db, exact)
+    Store.has_column(db, "pkg_info", "deprecated") || return
+    at = Dict(row[1] => i for (i, row) in enumerate(rows))
+    for r in Store.query(db, """SELECT i.id, a.id AS alternative FROM pkg_info i JOIN pkg_info a ON a.name = json_extract(i.deprecated, '\$.alternative')
+                                WHERE i.deprecated IS NOT NULL""")
+        (haskey(at, r.id) && haskey(at, r.alternative) && r.id ∉ exact) || continue
+        (id, match, rank), (better, better_match, better_rank) = rows[at[r.id]], rows[at[r.alternative]]
+        better_rank > rank && continue
+        rows[at[better]] = (better, better_match, rank)
+        rows[at[id]] = (id, match, rank - 0.001)
+    end
+end
+
 # (id, match, rank) of the packages worth showing, in the default order. Each ranking is
 # scaled to its own best result, so a match is relative to the query.
 function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=CONCEPT_WEIGHT, popularity_weight=POPULARITY_WEIGHT, answer_weight=ANSWER_WEIGHT, mention_weight=MENTION_WEIGHT,
@@ -635,6 +650,7 @@ function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=C
     # One asked for by its exact name comes first
     lift(id) = id in exact ? 1.0 : popularity(downloads[id])
     rows = [(id, s, s + popularity_weight * lift(id)) for (id, s) in kept]
+    alternatives_first!(rows, db, exact)
     return first(sort!(rows; by=x -> (-x[3], x[1])), limit)
 end
 
@@ -643,9 +659,11 @@ repo_url(repo) = startswith(repo, "https://") ? replace(repo, r"\.git$" => "") :
 
 js(x) = x === missing ? nothing : x
 package_row(r) = (; r.name, r.version, url=repo_url(r.repo), r.subdir, description=str(r.description), topics=split(str(r.topics)), stars=js(r.stars), rising=r.rising === missing ? nothing : JSON3.read(r.rising),
-                  archived=r.archived === 1, downloads=js(r.downloads), r.dependents, pushed_at=js(r.pushed_at),
+                  archived=r.archived === 1, deprecated=r.deprecated === missing ? nothing : JSON3.read(r.deprecated), downloads=js(r.downloads), r.dependents, pushed_at=js(r.pushed_at),
                   registered_at=js(r.registered_at), released_at=js(r.released_at))
 
+# The column is missing until the first ingest after the update that brought it
+info_columns(db) = "$INFO, $(Store.has_column(db, "pkg_info", "deprecated") ? "i.deprecated" : "NULL AS deprecated")"
 const INFO = "i.name, i.version, i.repo, i.subdir, i.description, i.topics, i.stars, i.archived, i.downloads, i.rising, i.dependents, i.pushed_at, i.registered_at, i.released_at"
 
 # A result says which question it answers when that counted for at least this much
@@ -660,7 +678,7 @@ function search(db, q; limit=60, literal=false)
     top = isempty(q) ? Tuple{Int,Float64,Float64}[] : ranked(db, q; limit, answers)
     isempty(top) && return (; query=asked, spelling..., results=[])
     ids = join(first.(top), ',')
-    info = Dict(r.id => r for r in Store.query(db, "SELECT i.id, $INFO, substr(f.readme, 1, 200) AS intro FROM pkg_info i JOIN pkg_fts f ON f.rowid = i.id WHERE i.id IN ($ids)"))
+    info = Dict(r.id => r for r in Store.query(db, "SELECT i.id, $(info_columns(db)), substr(f.readme, 1, 200) AS intro FROM pkg_info i JOIN pkg_fts f ON f.rowid = i.id WHERE i.id IN ($ids)"))
     # The README passage that matched, with \x02 and \x03 around the words
     terms = query_terms(q)
     passages = isempty(terms) ? Dict{Int,String}() :
@@ -684,7 +702,7 @@ const README_MAX = 60_000
 
 "One package with its README, or nothing for a name that is not registered."
 function readme(db, name)
-    rows = Store.query(db, "SELECT $INFO, r.readme_zst FROM pkg_info i LEFT JOIN pkg_readmes r ON r.id = i.id WHERE i.name = ? COLLATE NOCASE", (name,))
+    rows = Store.query(db, "SELECT $(info_columns(db)), r.readme_zst FROM pkg_info i LEFT JOIN pkg_readmes r ON r.id = i.id WHERE i.name = ? COLLATE NOCASE", (name,))
     isempty(rows) && return nothing
     text = rows[1].readme_zst === missing ? "" : Store.decompress_zst(rows[1].readme_zst)
     # The few in reStructuredText or Org are shown as they are

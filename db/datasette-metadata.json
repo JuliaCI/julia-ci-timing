@@ -477,6 +477,7 @@
             "dependents": "packages whose latest version depends on it directly",
             "downloads": "user addresses a day, the mean over 30 days",
             "rising": "for a package whose share of downloads clearly rose, JSON: downloads a day before (two to three months ago) and now (the last 4 weeks), times, and each week's, oldest first, all scaled to the last 4 weeks' traffic; null for the rest",
+            "deprecated": "for a package marked deprecated in General, JSON: the reason and the alternative it gives, either may be null; null for the rest",
             "registered_at": "the day it entered General; 2018-08 to 2018-10 for those from before it",
             "released_at": "the day of its latest version",
             "fetched_at": "when GitHub was last asked"

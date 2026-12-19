@@ -183,6 +183,15 @@ end
     score(q, name; kw...) = sum((s for (id, s, _) in Search.ranked(db, q; kw...) if id == ids[name]); init=0.0)
     @test score(asked, "FlameGraphs") > score(asked, "FlameGraphs"; answer_weight=0)
     @test score("race car", "TickTock") > score("race car", "TickTock"; mention_weight=0)
+    # A deprecated package comes just after its alternative, unless asked for by name
+    order(q) = [r.name for r in Search.search(db, q).results]
+    old, new = order("race car")
+    DBInterface.execute(db, "UPDATE pkg_info SET deprecated = ? WHERE name = ?", (JSON3.write((; reason="Moved", alternative=new)), old))
+    @test first(order("race car"), 2) == [new, old]
+    @test first(order(old)) == old
+    @test Search.readme(db, old).deprecated.alternative == new && Search.readme(db, new).deprecated === nothing
+    DBInterface.execute(db, "ALTER TABLE pkg_info DROP COLUMN deprecated")
+    @test !isempty(order("race car")) && Search.readme(db, old).deprecated === nothing
     # A database from before these tables
     foreach(t -> DBInterface.execute(db, "DROP TABLE $t"), ("pkg_answers", "pkg_mentions", "pkg_questions"))
     Search.QUESTIONS[] = nothing
@@ -214,6 +223,8 @@ end
     Core.eval(m, :(include(x) = Base.include($m, x)))
     Base.include(m, joinpath(ROOT, "fetch_readmes.jl"))
     @test m.in_range(v"1.4.2", "1.2 - 1") && m.in_range(v"0.3.9", "0.3") && !m.in_range(v"2.0.0", "1.2 - 1") && !m.in_range(v"1.1.0", "1.2 - 1")
+    @test m.deprecation(Dict("metadata" => Dict("deprecated" => Dict("alternative" => "JSON")))) == """{"reason":null,"alternative":"JSON"}"""
+    @test m.deprecation(Dict("name" => "JSON")) === missing
     files = mktempdir() do dir
         mkpath(joinpath(dir, "E", "Example"))
         write(joinpath(dir, "Registry.toml"), "x = 1\n")

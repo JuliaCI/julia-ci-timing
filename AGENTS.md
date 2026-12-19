@@ -356,7 +356,8 @@ so that either alone can make a good one. What others say about a package adds t
 packages rarely describe themselves in the words of somebody looking for one: the sentences of other
 READMEs that name it (`pkg_mentions`, collected daily), and Stack Overflow questions like the
 query whose answers name it (`pkg_questions` and `pkg_answers`, fetched weekly; CC BY-SA, so the
-start page has a small credit; the API gives the question behind a result, the page does not). `rank` adds a lift for popular packages. A
+start page has a small credit; the API gives the question behind a result, the page does not). `rank` adds a lift for popular packages, and puts
+a package that General marks as deprecated just after its alternative when both match. A
 descriptive name must not outrank a package that is not named after what it does, so names
 are left out of the embeddings and weigh no more than the description. `api/search` serves it uncached. The embeddings are
 in `data/search-model/`, which the image build makes; run `tools/search_model.jl` once for a

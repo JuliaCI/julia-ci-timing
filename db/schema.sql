@@ -917,6 +917,7 @@ CREATE TABLE IF NOT EXISTS pkg_info (
     topics          TEXT,                    -- space separated
     stars           INTEGER,
     archived        INTEGER,
+    deprecated      TEXT,                    -- for one marked so in General, the reason and the alternative it gives, as JSON
     pushed_at       TEXT,
     fetched_version TEXT,                    -- the version when GitHub was last asked
     fetched_at      TEXT

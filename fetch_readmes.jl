@@ -4,7 +4,7 @@
 #
 # Each run
 #   - reads the registry from the package server, when it has changed: names, repositories,
-#     latest versions, and how many packages depend on each directly. A new package or
+#     latest versions, deprecations, and how many packages depend on each directly. A new package or
 #     version is dated by the run that finds it; the first run takes the dates of the rest
 #     from JuliaRegistries/GeneralMetadata.jl
 #   - takes each package's downloads over 30 days from dl_packages (fetch_packages.jl)
@@ -88,6 +88,14 @@ function in_range(v::VersionNumber, range)
     return first(bounds) <= prefix(length(first(bounds))) && prefix(length(last(bounds))) <= last(bounds)
 end
 
+# What a Package.toml says of a deprecated package, as JSON
+function deprecation(info)
+    d = get(get(info, "metadata", Dict()), "deprecated", nothing)
+    # Given alone, it may be only `true`
+    d isa AbstractDict || return d === true ? JSON3.write((; reason=nothing, alternative=nothing)) : missing
+    return JSON3.write((; reason=get(d, "reason", nothing), alternative=get(d, "alternative", nothing)))
+end
+
 function parse_registry(files)
     packages, dependents = NamedTuple[], Dict{String,Int}()
     for (uuid, p) in TOML.parse(files["Registry.toml"])["packages"]
@@ -97,7 +105,7 @@ function parse_registry(files)
         isempty(versions) && continue
         version = maximum(versions)
         info = toml("Package.toml")
-        push!(packages, (; uuid, name=p["name"], version=string(version), repo=get(info, "repo", ""), subdir=get(info, "subdir", "")))
+        push!(packages, (; uuid, name=p["name"], version=string(version), repo=get(info, "repo", ""), subdir=get(info, "subdir", ""), deprecated=deprecation(info)))
         deps = Set{String}()
         for (range, ds) in toml("Deps.toml")
             in_range(version, range) && union!(deps, values(ds))
@@ -110,8 +118,8 @@ end
 
 function store_registry!(db, packages, dependents)
     before = Dict(String(r.uuid) => (Int(r.id), String(r.name), String(r.version)) for r in query(db, "SELECT uuid, id, name, version FROM pkg_info"))
-    stmt = upsert_stmt(db, "pkg_info", ["uuid"], ["name", "version", "repo", "subdir", "dependents"]; seq=false)
-    foreach(p -> upsert!(stmt, (p.uuid, p.name, p.version, p.repo, p.subdir, get(dependents, p.uuid, 0))), packages)
+    stmt = upsert_stmt(db, "pkg_info", ["uuid"], ["name", "version", "repo", "subdir", "dependents", "deprecated"]; seq=false)
+    foreach(p -> upsert!(stmt, (p.uuid, p.name, p.version, p.repo, p.subdir, get(dependents, p.uuid, 0), p.deprecated)), packages)
     today = first(iso_now(), 10)
     for p in packages
         known = haskey(before, p.uuid)

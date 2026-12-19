@@ -131,6 +131,7 @@ const COLUMN_MIGRATIONS = [
     ("pool_jobs", "pull_request", "INTEGER"),
     ("pool_jobs", "branch", "TEXT"),
     ("ttfx_jobs", "manifest_state", "TEXT"),
+    ("pkg_info", "deprecated", "TEXT"),
 ]
 
 # Tables whose primary key gained a column after they first shipped, by that column.
