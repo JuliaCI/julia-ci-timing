@@ -150,10 +150,161 @@ function index_package!(db, id, name, description, topics, readme)
 end
 
 function remove_package!(db, id)
-    for (table, key) in (("pkg_fts", "rowid"), ("pkg_vectors", "id"), ("pkg_readmes", "id"), ("pkg_info", "id"))
+    for (table, key) in (("pkg_answers", "package_id"), ("pkg_mentions", "rowid"), ("pkg_fts", "rowid"), ("pkg_vectors", "id"), ("pkg_readmes", "id"), ("pkg_info", "id"))
         DBInterface.execute(db, "DELETE FROM $table WHERE $key = ?", (id,))
     end
 end
+
+# --- what people say about packages -------------------------------------------
+
+# A package rarely describes itself in the words of somebody looking for one ("find out why my
+# code is slow"), but others do. Two kinds of text connect such words to a package: the
+# sentences of other READMEs that name it, and the questions that an answer naming it solved.
+
+owner(repo) = (m = match(r"^https?://[^/]+/([^/]+)/", repo); m === nothing ? "" : lowercase(m[1]))
+
+"Collect into `pkg_mentions` what the READMEs of other owners' packages say about each package."
+function index_mentions!(db)
+    packages = Dict(String(r.name) => (id=Int(r.id), owner=owner(str(r.repo))) for r in Store.query(db, "SELECT id, name, repo FROM pkg_info"))
+    said = Dict{Int,Vector{String}}()
+    for r in DBInterface.execute(db, "SELECT i.name, f.readme FROM pkg_fts f JOIN pkg_info i ON i.id = f.rowid")
+        by = packages[String(r.name)]
+        for s in eachsplit(str(r.readme), r"(?<=[.!?:;])\s+|\s[-•]\s")
+            named = unique(m[1] for m in eachmatch(r"\b([A-Za-z]\w*)\.jl\b", s))
+            # A long list of packages says little about any of them
+            (isempty(named) || length(named) > 4 || length(s) > 400) && continue
+            for name in named
+                p = get(packages, name, by)
+                # A project's own packages name each other without saying what they are for
+                p.id == by.id || p.owner == by.owner && !isempty(p.owner) || push!(get!(Vector{String}, said, p.id), replace(s, r"\b\w+\.jl\b" => " "))
+            end
+        end
+    end
+    DBInterface.execute(db, "DELETE FROM pkg_mentions")
+    for (id, sentences) in said
+        DBInterface.execute(db, "INSERT INTO pkg_mentions (rowid, text) VALUES (?, ?)", (id, join(sentences, " ")))
+    end
+    return length(said)
+end
+
+# The names an answer (HTML) gives packages by: "Plots.jl", or code that loads or adds one
+function named_packages(answer)
+    names = Set{String}(m[1] for m in eachmatch(r"\b([A-Za-z]\w*)\.jl\b", answer))
+    union!(names, (m[1] for m in eachmatch(r"Pkg\.add\(\"(\w+)\"\)", answer)))
+    for m in eachmatch(r"\b(?:using|import) +([A-Z][\w, ]*)", answer)
+        union!(names, (n.match for n in eachmatch(r"[A-Z]\w+", m[1])))
+    end
+    return names
+end
+
+unescape_html(s) = replace(s, "&quot;" => "\"", "&#39;" => "'", "&lt;" => "<", "&gt;" => ">", "&amp;" => "&")
+
+"Store a question with the packages its answers (`body`, `score` and `is_accepted`) name, if there are any. `ids` has the packages' ids by name."
+function store_question!(db, ids, id, title, answers)
+    weights = Dict{Int,Float64}()
+    for a in answers, name in named_packages(unescape_html(a.body))
+        haskey(ids, name) || continue
+        weights[ids[name]] = get(weights, ids[name], 0.0) + 1 + sqrt(max(0, a.score)) + 2 * a.is_accepted
+    end
+    DBInterface.execute(db, "DELETE FROM pkg_questions WHERE rowid = ?", (id,))
+    DBInterface.execute(db, "DELETE FROM pkg_answers WHERE question_id = ?", (id,))
+    isempty(weights) && return false
+    DBInterface.execute(db, "INSERT INTO pkg_questions (rowid, title) VALUES (?, ?)", (id, unescape_html(title)))
+    for (package, weight) in weights
+        DBInterface.execute(db, "INSERT INTO pkg_answers (question_id, package_id, weight) VALUES (?, ?, ?)", (id, package, weight))
+    end
+    return true
+end
+
+struct Questions
+    key::Tuple{String,String}     # the database, and when its questions were last fetched
+    ids::Vector{Int}
+    titles::Vector{String}
+    packages::Vector{Vector{Pair{Int,Float64}}}
+    counts::Dict{Int,Int}         # how many questions each package is an answer to
+    vectors::Matrix{Float32}      # of the titles, scaled to length 1
+    center::Vector{Float32}
+end
+
+const QUESTIONS = Ref{Union{Nothing,Questions}}(nothing)
+
+function load_questions(db, key)
+    answers = Dict{Int,Vector{Pair{Int,Float64}}}()
+    counts = Dict{Int,Int}()
+    for r in DBInterface.execute(db, "SELECT question_id, package_id, weight FROM pkg_answers")
+        push!(get!(Vector{Pair{Int,Float64}}, answers, r.question_id), r.package_id => r.weight)
+        counts[r.package_id] = get(counts, r.package_id, 0) + 1
+    end
+    rows = filter(r -> haskey(answers, r.id), Store.query(db, "SELECT rowid AS id, title FROM pkg_questions ORDER BY rowid"))
+    m = model()
+    vectors = m === nothing || isempty(rows) ? zeros(Float32, 0, length(rows)) : reduce(hcat, [embed(m, join(query_terms(r.title), " ")) for r in rows])
+    center = vec(sum(vectors; dims=2)) ./ max(length(rows), 1)
+    foreach(unit!, eachcol(vectors .-= center))
+    return Questions(key, [r.id for r in rows], [String(r.title) for r in rows], [answers[r.id] for r in rows], counts, vectors, center)
+end
+
+has_table(db, name) = !isempty(Store.query(db, "SELECT 1 AS x FROM sqlite_master WHERE name = ?", (name,)))
+
+# Nothing for a database from before there were any
+function questions(db; reload=false)
+    q = QUESTIONS[]
+    q !== nothing && q.key[1] == String(db.file) && !reload && return q
+    has_table(db, "pkg_answers") || return nothing
+    key = (String(db.file), string((r.value for r in Store.query(db, "SELECT value FROM meta WHERE key = 'readmes_questions'"))...))
+    return q !== nothing && q.key == key ? q : (QUESTIONS[] = load_questions(db, key))
+end
+
+# How many of the questions most like the query count
+const NEAREST_QUESTIONS = 10
+
+# Package id => how well it answers questions like the query, from 0 to 1 for the best, and the
+# question that says so
+function answer_scores(db, terms)
+    scores, because = Dict{Int,Float64}(), Dict{Int,Int}()
+    qs = questions(db)
+    (qs === nothing || isempty(qs.ids) || isempty(terms)) && return scores, because
+    words = scaled!(Dict{Int,Float64}(r.id => r.s for r in DBInterface.execute(db, "SELECT rowid AS id, -bm25(pkg_questions) AS s FROM pkg_questions WHERE pkg_questions MATCH ?", (fts_query(terms),))))
+    like = [get(words, id, 0.0) for id in qs.ids]
+    m = model()
+    if m !== nothing && size(qs.vectors, 1) > 0
+        v = embed(m, join(terms, " "))
+        iszero(v) || (like .+= max.(qs.vectors' * unit!(v .-= qs.center), 0))
+    end
+    strongest = Dict{Int,Float64}()
+    for i in partialsortperm(like, 1:min(NEAREST_QUESTIONS, length(like)); rev=true)
+        total = sum(last, qs.packages[i])
+        for (package, weight) in qs.packages[i]
+            # One that is in the answers to everything says less about this question
+            s = (like[i] / 2)^2 * sqrt(weight / total) / qs.counts[package]^0.3
+            scores[package] = get(scores, package, 0.0) + s
+            s > get(strongest, package, 0.0) && ((strongest[package], because[package]) = (s, i))
+        end
+    end
+    return scaled!(scores), because
+end
+
+# Package id => how well what others say of it matches, from 0 to 1. One said to do only a part of
+# what is asked for scores less, and rare words are more of it: "sparsity detection" is no match
+# for "object detection".
+function mention_scores(db, terms)
+    scores, share = Dict{Int,Float64}(), Dict{Int,Float64}()
+    (isempty(terms) || questions(db) === nothing) && return scores
+    n = Store.query(db, "SELECT COUNT(*) AS n FROM pkg_mentions")[1].n
+    whole = 0.0
+    for t in unique(terms)
+        rows = Store.query(db, "SELECT rowid AS id, -bm25(pkg_mentions) AS s FROM pkg_mentions WHERE pkg_mentions MATCH ?", (fts_query((t,)),))
+        rarity = log(1 + (n - length(rows) + 0.5) / (length(rows) + 0.5))
+        whole += rarity
+        for r in rows
+            scores[r.id] = get(scores, r.id, 0.0) + max(r.s, 0.0)
+            share[r.id] = get(share, r.id, 0.0) + rarity
+        end
+    end
+    scaled!(scores)
+    return Dict{Int,Float64}(id => s * share[id] / whole for (id, s) in scores)
+end
+
+scaled!(scores) = (top = maximum(values(scores); init=0.0); top > 0 && map!(s -> s / top, values(scores)); scores)
 
 # --- what a query reads from memory ------------------------------------------
 
@@ -224,6 +375,7 @@ end
 # ingest pushes them out of memory, so the server keeps reading them through to have them there.
 function keep_in_memory(db)
     vectors(db)
+    questions(db; reload=true)
     # They hardly change, so once is enough
     words = WORDS[]
     (words === nothing || words.file != String(db.file) || isempty(words.packages)) && (WORDS[] = load_words(db))
@@ -381,6 +533,9 @@ const BM25 = "bm25(pkg_fts, 5.0, 5.0, 4.0, 1.0)"
 # together a better one: score = 1 - (1 - keyword) * (1 - concept).
 const KEYWORD_WEIGHT = 0.8
 const CONCEPT_WEIGHT = 0.8
+# What others say about a package adds to its score in the same way
+const ANSWER_WEIGHT = 0.5
+const MENTION_WEIGHT = 0.5
 # What a README's similarity counts beside the description's
 const README_CONCEPT = 0.8f0
 # What the most downloaded packages gain over those nobody downloads in the default order, as
@@ -452,7 +607,8 @@ end
 
 # (id, match, rank) of the packages worth showing, in the default order. Each ranking is
 # scaled to its own best result, so a match is relative to the query.
-function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=CONCEPT_WEIGHT, popularity_weight=POPULARITY_WEIGHT)
+function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=CONCEPT_WEIGHT, popularity_weight=POPULARITY_WEIGHT, answer_weight=ANSWER_WEIGHT, mention_weight=MENTION_WEIGHT,
+                answers=first(answer_scores(db, query_terms(q))))
     terms = query_terms(q)
     keyword, concept = keyword_scores(db, terms), concept_scores(db, terms)
     top = max(maximum(values(keyword); init=0.0), eps())
@@ -460,8 +616,8 @@ function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=C
     for (id, s) in keyword
         score[id] = keyword_weight * max(s, 0.0) / top
     end
-    for (id, s) in concept
-        score[id] = 1 - (1 - get(score, id, 0.0)) * (1 - concept_weight * s)
+    for (more, weight) in ((concept, concept_weight), (answers, answer_weight), (mention_scores(db, terms), mention_weight)), (id, s) in more
+        score[id] = 1 - (1 - get(score, id, 0.0)) * (1 - weight * s)
     end
     # A package named by the query matches as well as the best of the others, whatever its
     # text says, and no better
@@ -492,12 +648,16 @@ package_row(r) = (; r.name, r.version, url=repo_url(r.repo), r.subdir, descripti
 
 const INFO = "i.name, i.version, i.repo, i.subdir, i.description, i.topics, i.stars, i.archived, i.downloads, i.rising, i.dependents, i.pushed_at, i.registered_at, i.released_at"
 
+# A result says which question it answers when that counted for at least this much
+const SHOWN_ANSWER = 0.4
+
 # With `literal`, the query is searched for as it is spelt
 function search(db, q; limit=60, literal=false)
     asked = String(first(strip(q), MAX_QUERY))
     spelling = literal ? (; corrected=nothing, suggested=nothing) : respelt(db, asked)
     q = something(spelling.corrected, asked)
-    top = isempty(q) ? Tuple{Int,Float64,Float64}[] : ranked(db, q; limit)
+    answers, because = answer_scores(db, query_terms(q))
+    top = isempty(q) ? Tuple{Int,Float64,Float64}[] : ranked(db, q; limit, answers)
     isempty(top) && return (; query=asked, spelling..., results=[])
     ids = join(first.(top), ',')
     info = Dict(r.id => r for r in Store.query(db, "SELECT i.id, $INFO, substr(f.readme, 1, 200) AS intro FROM pkg_info i JOIN pkg_fts f ON f.rowid = i.id WHERE i.id IN ($ids)"))
@@ -508,7 +668,12 @@ function search(db, q; limit=60, literal=false)
     results = map(top) do (id, match, rank)
         r = info[id]
         passage = get(passages, id, "")
-        (; package_row(r)..., match=round(match; digits=4), rank=round(rank; digits=4), snippet=occursin('\x02', passage) ? passage : "",
+        question = nothing
+        if get(answers, id, 0.0) >= SHOWN_ANSWER
+            i = because[id]
+            question = (; title=QUESTIONS[].titles[i], url="https://stackoverflow.com/q/$(QUESTIONS[].ids[i])")
+        end
+        (; package_row(r)..., match=round(match; digits=4), rank=round(rank; digits=4), snippet=occursin('\x02', passage) ? passage : "", question,
            intro=isempty(str(r.description)) ? str(r.intro) : "")
     end
     return (; query=asked, spelling..., results)

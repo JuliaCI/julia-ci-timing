@@ -166,6 +166,30 @@ end
     @test timedwait(() -> istaskdone(search_task), 10) === :ok
     foreach(_ -> Base.release(CITiming.RENDERS), 1:2)
 
+    # What others say: an answered question, and another README
+    Search = CITiming.Search
+    @test Search.named_packages("<code>using Plots, TickTock</code> or Example.jl, Pkg.add(\"CSV\")") == Set(["Plots", "TickTock", "Example", "CSV"])
+    db = fixture_db()
+    ids = Dict(String(r.name) => Int(r.id) for r in Store.query(db, "SELECT id, name FROM pkg_info"))
+    answer(body; score=3, is_accepted=true) = (; body, score, is_accepted)
+    @test Search.store_question!(db, ids, 1, "Why is &quot;my&quot; code so slow?", [answer("Look at it with FlameGraphs.jl")])
+    @test !Search.store_question!(db, ids, 2, "What is a type?", [answer("No package needed")])
+    DBInterface.execute(db, "UPDATE pkg_fts SET readme = 'Stop the race car with TickTock.jl. Capibara.jl is mine.' WHERE rowid = ?", (ids["Capibara"],))
+    @test Search.index_mentions!(db) == 1
+    Search.QUESTIONS[] = nothing
+    asked = "find out why my code is slow"
+    r = only(filter(r -> r.name == "FlameGraphs", Search.search(db, asked).results))
+    @test r.question == (; title="Why is \"my\" code so slow?", url="https://stackoverflow.com/q/1")
+    score(; kw...) = sum((s for (id, s, _) in Search.ranked(db, asked; kw...) if id == ids["FlameGraphs"]); init=0.0)
+    @test score() > score(; answer_weight=0)
+    @test first(Search.search(db, "race car").results).name == "TickTock"
+    # A database from before these tables
+    foreach(t -> DBInterface.execute(db, "DROP TABLE $t"), ("pkg_answers", "pkg_mentions", "pkg_questions"))
+    Search.QUESTIONS[] = nothing
+    @test first(Search.search(db, "flame graph").results).name == "FlameGraphs"
+    Search.QUESTIONS[] = nothing
+    close(db)
+
     @test allequal(CITiming.Search.root.(["detection", "detector", "detecting", "detect"]))
     @test allequal(CITiming.Search.root.(["plots", "plotting", "plotter"]))
     @test allequal(CITiming.Search.root.(["optimization", "optimizer", "optimizing"]))

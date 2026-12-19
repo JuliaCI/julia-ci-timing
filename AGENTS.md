@@ -352,7 +352,11 @@ agents. `fetch_readmes.jl` keeps its tables
 JuliaRegistries/GeneralMetadata.jl (the registration dates); its header says when a package
 is looked up again. `src/search.jl` prepares the text, embeds it and ranks: a keyword score
 (FTS5's BM25) and a concept score (averaged word embeddings) are combined into `match`,
-so that either alone can make a good one, and `rank` adds a lift for popular packages. A
+so that either alone can make a good one. What others say about a package adds to it, since
+packages rarely describe themselves in the words of somebody looking for one: the sentences of other
+READMEs that name it (`pkg_mentions`, collected daily), and Stack Overflow questions like the
+query whose answers name it (`pkg_questions` and `pkg_answers`, fetched weekly; CC BY-SA, so the
+start page has a small credit; the API gives the question behind a result, the page does not). `rank` adds a lift for popular packages. A
 descriptive name must not outrank a package that is not named after what it does, so names
 are left out of the embeddings and weigh no more than the description. `api/search` serves it uncached. The embeddings are
 in `data/search-model/`, which the image build makes; run `tools/search_model.jl` once for a

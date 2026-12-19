@@ -11,6 +11,9 @@
 #   - asks GitHub about the packages that are new or have a new version, and about up to 50
 #     of those it has not asked about for 30 days, whose README may have changed since
 #   - indexes the text of the packages that changed
+#   - once a day, collects what the READMEs say about each other's packages
+#   - once a week, gets Stack Overflow's newest and highest voted Julia questions whose answers
+#     name packages, 2,500 of each, the most its API lists without a key. Older ones are kept.
 #
 # GitHub is asked through its GraphQL API, 50 repositories a request, which needs
 # GITHUB_TOKEN (one without any permission will do). Without it what is known of each
@@ -370,6 +373,55 @@ function update_github!(db)
     return length(todo)
 end
 
+# --- what people say about packages ------------------------------------------
+
+const STACK_OVERFLOW = "https://api.stackexchange.com/2.3/questions"
+# Names the fields asked for: each question's id and title, and its answers' text, score and
+# whether they were accepted (made with the API's /filters/create)
+const QUESTION_FILTER = "!6VClR6PdKFh(h6DrywEQM0xOD"
+const QUESTION_PAGES = 25
+const QUESTION_DAYS = 7
+
+# Whether something done every `days` days is due, noting that it now is done
+function due!(db, key, days)
+    last = meta(db, key)
+    isempty(last) || Date(last) <= Date(now(UTC)) - Day(days) || return false
+    Store.setmeta!(db, key, string(Date(now(UTC))))
+    return true
+end
+
+function fetch_questions(sort)
+    questions = []
+    for page in 1:QUESTION_PAGES
+        resp = http_get_retry("$STACK_OVERFLOW?site=stackoverflow&tagged=julia&order=desc&sort=$sort&pagesize=100&page=$page&filter=$(HTTP.escapeuri(QUESTION_FILTER))")
+        resp.status == 200 || error("Stack Overflow answered HTTP $(resp.status)")
+        answer = JSON3.read(resp.body)
+        append!(questions, answer.items)
+        answer.has_more || break
+        sleep(get(answer, :backoff, 0) + 0.2)
+    end
+    return questions
+end
+
+function update_questions!(db)
+    due!(db, "readmes_questions_tried", 1) || return
+    last = meta(db, "readmes_questions")
+    isempty(last) || Date(last) <= Date(now(UTC)) - Day(QUESTION_DAYS) || return
+    questions = try
+        [fetch_questions("votes"); fetch_questions("creation")]
+    catch e
+        # The search does without the latest, and tomorrow is soon enough to try again
+        @warn "Could not get Stack Overflow's questions" error=e
+        return
+    end
+    ids = Dict(String(r.name) => Int(r.id) for r in query(db, "SELECT id, name FROM pkg_info"))
+    stored = transaction(db) do
+        count(q -> Search.store_question!(db, ids, q.question_id, q.title, get(q, :answers, ())), questions)
+    end
+    Store.setmeta!(db, "readmes_questions", string(Date(now(UTC))))
+    @info "Read Stack Overflow's questions" questions=length(questions) naming_packages=stored
+end
+
 # --- run ---------------------------------------------------------------------
 
 function ingest!(db)
@@ -384,7 +436,10 @@ function ingest!(db)
         transaction(() -> foreach(id -> reindex!(db, id), ids), db)
         Store.setmeta!(db, "readmes_index_version", version)
     end
-    return update_github!(db)
+    looked_up = update_github!(db)
+    due!(db, "readmes_mentions", 1) && transaction(() -> Search.index_mentions!(db), db)
+    update_questions!(db)
+    return looked_up
 end
 
 function main(args=ARGS)

@@ -498,6 +498,20 @@
         },
         "pkg_fts": {
           "description": "Full-text index of the packages (FTS5: WHERE pkg_fts MATCH 'word'); rowid is pkg_info.id and readme the README's prose."
+        },
+        "pkg_mentions": {
+          "description": "Full-text index (FTS5) of what the READMEs of other projects say where they name a package; rowid is pkg_info.id."
+        },
+        "pkg_questions": {
+          "description": "Full-text index (FTS5) of the titles of Stack Overflow's Julia questions whose answers name a package, CC BY-SA; rowid is the question's id, as in https://stackoverflow.com/q/<id>."
+        },
+        "pkg_answers": {
+          "description": "The packages that the answers to those questions name.",
+          "columns": {
+            "question_id": "pkg_questions.rowid",
+            "package_id": "pkg_info.id",
+            "weight": "more for answers with votes and the accepted one"
+          }
         }
       },
       "queries": {

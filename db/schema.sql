@@ -939,6 +939,19 @@ CREATE TABLE IF NOT EXISTS pkg_vectors (
 -- The searched text, by pkg_info id as the rowid; readme is its prose alone
 CREATE VIRTUAL TABLE IF NOT EXISTS pkg_fts USING fts5(name, description, topics, readme, tokenize = 'porter unicode61 remove_diacritics 2');
 
+-- What the READMEs of other projects say where they name a package, by pkg_info id as the rowid
+CREATE VIRTUAL TABLE IF NOT EXISTS pkg_mentions USING fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
+
+-- The titles of Stack Overflow's Julia questions whose answers name a package (CC BY-SA). The
+-- rowid is the question's id there: https://stackoverflow.com/q/<id>
+CREATE VIRTUAL TABLE IF NOT EXISTS pkg_questions USING fts5(title, tokenize = 'porter unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS pkg_answers (
+    question_id INTEGER NOT NULL,
+    package_id  INTEGER NOT NULL REFERENCES pkg_info (id),
+    weight      REAL NOT NULL,               -- more for answers with votes and the accepted one
+    PRIMARY KEY (question_id, package_id)
+) WITHOUT ROWID;
+
 -- ~20k rows/day after filtering to successful package requests; upstream
 -- keeps 3 days, so this table is the only history there is.
 CREATE TABLE IF NOT EXISTS dl_packages (
