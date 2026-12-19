@@ -579,5 +579,15 @@ $("theme").addEventListener("click", () => {
 });
 $("plot-toggle").addEventListener("click", () => $("plot-toggle").setAttribute("aria-expanded", $("plot-toggle").getAttribute("aria-expanded") !== "true"));
 phone.addEventListener("change", draw);
+// iOS keeps the page its full height behind the keyboard and pans the screen instead. The start
+// page takes the height that is left, and keeps the search box in sight above the keyboard.
+function fitVisible() {
+  document.body.style.setProperty("--ps-visible", `${visualViewport.height}px`);
+  if (document.activeElement !== $("q") || !$("main").classList.contains("ps-empty")) return;
+  scrollTo(0, 0);
+  $("q").scrollIntoView({ block: "nearest" });
+}
+visualViewport.addEventListener("resize", fitVisible);
+fitVisible();
 new ResizeObserver(drawPlot).observe($("plot"));
 search();
