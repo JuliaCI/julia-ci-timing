@@ -171,19 +171,23 @@ body.ps-page { display: flex; flex-direction: column; background: var(--color-ca
   #to-top { white-space: nowrap; }
   .ps-sort button { padding: 4px 7px; }
   #list { overflow: visible; }
-  /* On the start page the search box sits low, in reach of a thumb, below the examples. The page
-     fits the part of the screen the keyboard leaves, so the free space goes when it opens */
+  /* On the start page the search box sits low, in reach of a thumb, below the examples */
   body.ps-page:has(> .ps-empty) {
-    display: grid; padding-bottom: 0; height: var(--ps-visible, 100dvh); overflow-y: auto;
+    display: grid; padding-bottom: 0; height: 100dvh; overflow-y: auto;
     grid-template: "title registry theme" ". . ." 1fr "text text text" "examples examples examples" "form form form" ". . ." 1fr "api api api" "credit credit credit" / auto 1fr auto;
   }
+  /* iOS leaves the page its full height behind the keyboard, so the box moves up out of its
+     way while it has focus, with the examples below it */
+  body.ps-page:has(> .ps-empty):has(.ps-form:focus-within) {
+    grid-template: "title registry theme" "form form form" "text text text" "examples examples examples" ". . ." 1fr "api api api" "credit credit credit" / auto 1fr auto;
+  }
+  body:has(> .ps-empty) .ps-form:focus-within { margin-top: 2px; }
+  body:has(> .ps-empty):has(.ps-form:focus-within) .ps-intro > p:first-child { margin-top: 20px; }
   body.ps-page:has(> .ps-empty) :is(.ps-head, .ps-main, .ps-intro) { display: contents; }
   body:has(> .ps-empty) .ps-title { grid-area: title; padding: 10px 0 10px 14px; }
   body:has(> .ps-empty) .ps-registry { grid-area: registry; align-self: center; justify-self: start; margin-left: 10px; }
   body:has(> .ps-empty) #theme { grid-area: theme; align-self: center; margin-right: 14px; }
   body:has(> .ps-empty) .ps-form { grid-area: form; margin: 24px 14px 0; }
-  body:has(> .ps-empty) .ps-form input { scroll-margin-bottom: 12px; }
-  body:has(> .ps-empty) .ps-recent { inset: auto 0 calc(100% + 6px); max-height: 45vh; }
   body:has(> .ps-empty) .ps-intro > * { padding: 0 20px; text-align: center; }
   .ps-empty .ps-intro > p:first-child { grid-area: text; }
   .ps-empty .ps-examples { grid-area: examples; }
