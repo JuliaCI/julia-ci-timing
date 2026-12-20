@@ -582,4 +582,6 @@ $("theme").addEventListener("click", () => {
 $("plot-toggle").addEventListener("click", () => $("plot-toggle").setAttribute("aria-expanded", $("plot-toggle").getAttribute("aria-expanded") !== "true"));
 phone.addEventListener("change", draw);
 new ResizeObserver(drawPlot).observe($("plot"));
+// A phone shows no keyboard for a box focused on load, yet the box would move up as if it had one
+if (!phone.matches) $("q").focus();
 search();
