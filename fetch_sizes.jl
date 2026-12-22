@@ -507,25 +507,31 @@ function measure_prs!(db, bucket; deadline)
     return n
 end
 
-# Measurements from before tools/measure_sizes.jl knew sys.ji have no sysimg.ji, and
-# those of builds that had one (from julia-ci build 2007) counted it in libs.other.
-# size_files has it (it is well over 1 MiB), so they are corrected from there, once each.
+# Measurements from before tools/measure_sizes.jl knew the image's .ji (sys.ji from
+# julia-ci build 2007, sys.so.ji from 2052, JuliaLang/julia#65707) have no sysimg.ji or
+# a zero one, and counted the file in libs.other. size_files has it (it is well over
+# 1 MiB), so they are corrected from there, once each.
 function backfill_sysimg_ji!(db)
-    rows = query(db, "SELECT b.id, f.bytes FROM size_builds b LEFT JOIN size_files f " *
-                     "ON f.size_build_id = b.id AND f.path = 'lib/julia/sys.ji' " *
-                     "WHERE NOT EXISTS (SELECT 1 FROM size_metrics m WHERE m.size_build_id = b.id AND m.metric = 'sysimg.ji')")
+    rows = query(db, "SELECT b.id, f.bytes, m.value FROM size_builds b " *
+                     "LEFT JOIN size_files f ON f.size_build_id = b.id AND f.path IN ('lib/julia/sys.ji', 'lib/julia/sys.so.ji') " *
+                     "LEFT JOIN size_metrics m ON m.size_build_id = b.id AND m.metric = 'sysimg.ji' " *
+                     "WHERE m.value IS NULL OR (m.value = 0 AND f.bytes > 0)")
     isempty(rows) && return 0
     transaction(db) do
         seq = next_seq!(db)
         for r in rows
             bytes = coalesce(r.bytes, 0)
-            DBInterface.execute(db, "INSERT INTO size_metrics VALUES (?, 'sysimg.ji', ?)", (r.id, bytes))
+            if ismissing(r.value)
+                DBInterface.execute(db, "INSERT INTO size_metrics VALUES (?, 'sysimg.ji', ?)", (r.id, bytes))
+            else
+                DBInterface.execute(db, "UPDATE size_metrics SET value = ? WHERE size_build_id = ? AND metric = 'sysimg.ji'", (bytes, r.id))
+            end
             bytes == 0 && continue
             DBInterface.execute(db, "UPDATE size_metrics SET value = value - ? WHERE size_build_id = ? AND metric = 'libs.other'", (bytes, r.id))
             DBInterface.execute(db, "UPDATE size_builds SET change_seq = ? WHERE id = ?", (seq, r.id))
         end
     end
-    @info "Backfilled sysimg.ji" builds=length(rows) with_sys_ji=count(r -> coalesce(r.bytes, 0) > 0, rows)
+    @info "Backfilled sysimg.ji" builds=length(rows) with_ji=count(r -> coalesce(r.bytes, 0) > 0, rows)
     return length(rows)
 end
 

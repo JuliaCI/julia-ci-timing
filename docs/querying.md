@@ -130,7 +130,7 @@ only the files that changed. `AGENTS.md` describes their shapes.
   imported history back to 2020, `pr` for open pull requests' latest julia-pr builds,
   `release` for the official tarball of every stable release since 1.10),
   `size_metrics` (its sizes in bytes: total, per directory, sys.so and the runtime
-  libraries by ELF section, sys.ji, the stdlib pkgimages), `size_files` (every file of at least
+  libraries by ELF section, sys.so.ji, the stdlib pkgimages), `size_files` (every file of at least
   1 MiB), `size_prs` (each open pull request's measured build and the master commit to
   compare it with). Compare within a source: the manyjulias builds have fewer CPU targets.
 - **Sysimage.** `sysimage_jobs` (one build job of a julia-ci master build, for the x86_64
@@ -249,7 +249,8 @@ ORDER BY m.build_created_at DESC, p.task
 ```
 
 The sysimage size of master commits over 90 days, from the CI tarballs (sys.so plus
-sys.ji, which holds the image's data from julia-ci build 2007, JuliaLang/julia#64840):
+sys.so.ji, which holds the image's data from julia-ci build 2007, JuliaLang/julia#64840;
+named sys.ji before build 2052):
 
 ```sql
 SELECT b.merged_at, b.commit_sha, b.version, sum(m.value) AS bytes
