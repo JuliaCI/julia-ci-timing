@@ -359,7 +359,8 @@ query whose answers name it (`pkg_questions` and `pkg_answers`, fetched weekly; 
 start page has a small credit; the API gives the question behind a result, the page does not). `rank` adds a lift for popular packages, and puts
 a package that General marks as deprecated just after its alternative when both match. A
 descriptive name must not outrank a package that is not named after what it does, so names
-are left out of the embeddings and weigh no more than the description. `api/search` serves it uncached. The embeddings are
+are left out of the embeddings and weigh no more than the description. A word or phrase in double
+quotes only filters the ranked packages, to those whose own text has it as it is spelt. `api/search` serves it uncached. The embeddings are
 in `data/search-model/`, which the image build makes; run `tools/search_model.jl` once for a
 checkout, without which only words match. After changing the text preparation or the model,
 raise `INDEX_VERSION`. `tools/eval_search.jl` scores the ranking on queries with known good

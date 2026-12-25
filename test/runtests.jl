@@ -157,6 +157,13 @@ end
     @test get_json("/api/search?q=flame%20grpahs&literal=1")[2].corrected === nothing
     @test get_json("/api/search?q=flame%20graphs")[2].corrected === nothing
     @test get_json("/api/search?q=FlameGrpahs.jl")[2].corrected == "flamegraphs.jl"
+    # What is in quotes is matched as it is spelt, and not corrected
+    @test "PlotThemes" in names("plotted") && isempty(names("\"plotted\""))
+    @test names("\"Plotting\"") == names("“plotting”") == ["PlotThemes"]
+    @test names("\"flame graphs\" profile") == ["FlameGraphs"] && isempty(names("\"graphs flame\""))
+    @test names("\"FlameGraphs.jl\"") == ["FlameGraphs"]
+    @test get_json("/api/search?q=$(HTTP.escapeuri("\"flame grpahs\" "))")[2].corrected === nothing
+    @test CITiming.Search.exact_snippet("Plots, and a plotting recipe", [["plotting"]]) == "Plots, and a \x02plotting\x03 recipe"
     # The last word may be one that is still being typed
     @test get_json("/api/search?q=flame%20grap")[2].corrected === nothing
     @test [CITiming.Search.typos("graph", w, 2) for w in ("graph", "grpah", "grap", "graaph", "grave", "plots")] == [0, 1, 1, 1, 2, 3]

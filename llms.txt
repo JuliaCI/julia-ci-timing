@@ -21,7 +21,7 @@ history without it, so pass it (`YYYY-MM-DD`). Responses carry an ETag: send it 
 `If-None-Match` to get a 304 when nothing changed, or poll `/api/status` first.
 
 Finding a package to use:
-- `/api/search?q=read+a+spreadsheet&limit=10`: the packages of Julia's General registry (JLLs aside) that best match what you describe, best first, by word and by meaning: description, repository, stars, downloads a day, dependents, dates and the README passage that matched. `q` can be a task, a topic or a name. Without `limit` it lists 60, about 38 KB. Misspelt words are corrected (`corrected` is then what was searched for) unless you pass `literal=1`
+- `/api/search?q=read+a+spreadsheet&limit=10`: the packages of Julia's General registry (JLLs aside) that best match what you describe, best first, by word and by meaning: description, repository, stars, downloads a day, dependents, dates and the README passage that matched. `q` can be a task, a topic or a name. Without `limit` it lists 60, about 38 KB. Misspelt words are corrected (`corrected` is then what was searched for) unless you pass `literal=1`. A word or phrase in double quotes must be in the package's name, description, topics or README as it is spelt: `"plotting"` does not match plots
 - `/api/search/readme/<Name>`: one package's README, as JSON, to check that it does what you need
 - All users together get 600 searches a minute, so search for what you need rather than in bulk
 

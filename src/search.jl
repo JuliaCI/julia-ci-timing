@@ -512,7 +512,9 @@ function respelt(db, q)
     words = WORDS[]
     (words === nothing || words.file != String(db.file)) && return none
     fixes = Dict{String,@NamedTuple{word::String, known::Int}}()
+    quoted = Set(Iterators.flatten(quoted_phrases(q)))
     for m in eachmatch(WORD, q)
+        lowercase(m.match) in quoted && continue
         # The last word may still be being typed
         fix = respell(db, words, lowercase(m.match); unfinished=m.offset + ncodeunits(m.match) > ncodeunits(q))
         fix === nothing || (fixes[m.match] = fix)
@@ -544,10 +546,43 @@ const POPULARITY_WEIGHT = 0.4
 # Results matching less than this share of the best one's score are left out, however popular
 const MIN_MATCH = 0.4
 
+query_words(q) = [lowercase(m.match) for m in eachmatch(WORD, replace(q, r"\.jl\b" => ""))]
+
 function query_terms(q)
-    words = [lowercase(m.match) for m in eachmatch(WORD, replace(q, r"\.jl\b" => ""))]
+    words = query_words(q)
     kept = filter(w -> !(w in STOPWORDS), words)
     return isempty(kept) ? words : kept
+end
+
+# The words of each part of the query in quotes, which phones type as curly ones. A quote that
+# is not closed yet does not count.
+quoted_phrases(q) = filter!(!isempty, [query_words(m[1]) for m in eachmatch(r"[\"“”„]([^\"“”„]+)[\"“”„]", q)])
+
+# Finds the words next to each other as they are spelt, in any case
+exactly(words) = Regex("(?<![\\p{L}\\p{N}])" * join(words, "[^\\p{L}\\p{N}]+") * "(?![\\p{L}\\p{N}])", "i")
+
+# The packages whose own text has every phrase. The full text index takes "plots" for
+# "plotting", so it only narrows down which texts to read.
+function having_exactly(db, phrases)
+    rows = DBInterface.execute(db, "SELECT rowid AS id, name, description, topics, readme FROM pkg_fts WHERE pkg_fts MATCH ?",
+                               (join(("\"$(join(p, " "))\"" for p in phrases), " AND "),))
+    res = exactly.(phrases)
+    return Set{Int}(r.id for r in rows if all(re -> any(occursin(re, str(t)) for t in (r.name, r.description, r.topics, r.readme)), res))
+end
+
+# The README around the first of the phrases found in it, marked as FTS5's snippet() is here
+function exact_snippet(text, phrases; around=90)
+    for re in exactly.(phrases)
+        m = match(re, text)
+        m === nothing && continue
+        before = SubString(text, 1, prevind(text, m.offset))
+        after = SubString(text, m.offset + ncodeunits(m.match))
+        cut_before, cut_after = length(before) > around, length(after) > around
+        cut_before && (before = replace(last(before, around), r"^\S*\s" => "…"))
+        cut_after && (after = replace(first(after, around), r"\s\S*$" => "…"))
+        return string(before, '\x02', m.match, '\x03', after)
+    end
+    return ""
 end
 
 # Terms are letters and digits only, so quoting them is enough
@@ -592,7 +627,7 @@ end
 # come apart.
 function named(db, q, terms)
     exact, forms = Int[], Int[]
-    append!(exact, r.id for r in Store.query(db, "SELECT id FROM pkg_info WHERE name = ? COLLATE NOCASE", (replace(q, r"\s+" => "", r"\.jl\s*$"i => ""),)))
+    append!(exact, r.id for r in Store.query(db, "SELECT id FROM pkg_info WHERE name = ? COLLATE NOCASE", (replace(q, r"[\s\"“”„]+" => "", r"\.jl[\s\"“”„]*$"i => ""),)))
     isempty(terms) && return exact, forms
     names(match) = Store.query(db, "SELECT f.rowid AS id, i.name FROM pkg_fts f JOIN pkg_info i ON i.id = f.rowid WHERE pkg_fts MATCH ?", (match,))
     for r in names(string("name : \"", join(terms, " "), "\""))
@@ -637,6 +672,13 @@ function ranked(db, q; limit=60, keyword_weight=KEYWORD_WEIGHT, concept_weight=C
     # A package named by the query matches as well as the best of the others, whatever its
     # text says, and no better
     exact, forms = named(db, q, terms)
+    phrases = quoted_phrases(q)
+    if !isempty(phrases)
+        having = having_exactly(db, phrases)
+        score = Dict{Int,Float64}(id => max(get(score, id, 0.0), eps()) for id in having)
+        filter!(in(having), exact)
+        empty!(forms)
+    end
     best = maximum(values(score); init=0.0)
     best > 0 || (best = isempty(exact) ? 0.0 : 1.0)
     best > 0 || return Tuple{Int,Float64,Float64}[]
@@ -681,7 +723,10 @@ function search(db, q; limit=60, literal=false)
     info = Dict(r.id => r for r in Store.query(db, "SELECT i.id, $(info_columns(db)), substr(f.readme, 1, 200) AS intro FROM pkg_info i JOIN pkg_fts f ON f.rowid = i.id WHERE i.id IN ($ids)"))
     # The README passage that matched, with \x02 and \x03 around the words
     terms = query_terms(q)
-    passages = isempty(terms) ? Dict{Int,String}() :
+    phrases = quoted_phrases(q)
+    passages = !isempty(phrases) ?
+        Dict{Int,String}(r.id => exact_snippet(str(r.readme), phrases) for r in DBInterface.execute(db, "SELECT rowid AS id, readme FROM pkg_fts WHERE rowid IN ($ids)")) :
+        isempty(terms) ? Dict{Int,String}() :
         Dict{Int,String}(r.id => str(r.s) for r in DBInterface.execute(db, "SELECT rowid AS id, snippet(pkg_fts, 3, char(2), char(3), '…', 24) AS s FROM pkg_fts WHERE pkg_fts MATCH ? AND rowid IN ($ids)", (fts_query(terms),)))
     results = map(top) do (id, match, rank)
         r = info[id]

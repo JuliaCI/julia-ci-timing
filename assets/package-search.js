@@ -322,10 +322,17 @@ const COMMON = new Set("the and for with from into that this what when how why o
 function highlightTerms() {
   if (!window.Highlight || !CSS.highlights) return;
   CSS.highlights.delete("query");
-  const words = ((state.corrected || state.q).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter((w) => !COMMON.has(w));
-  if (!state.open || !words.length) return;
+  // What is in quotes is marked only as it is spelt
+  const phrases = [];
+  const rest = (state.corrected || state.q).toLowerCase().replace(/["“”„]([^"“”„]+)["“”„]/g, (_, p) => {
+    const words = p.replace(/\.jl\b/g, "").match(WORD);
+    if (words) phrases.push(words.join("[^\\p{L}\\p{N}]+"));
+    return " ";
+  });
+  const words = (rest.match(/[\p{L}\p{N}]{3,}/gu) || []).filter((w) => !COMMON.has(w));
+  if (!state.open || !(words.length || phrases.length)) return;
   const stems = words.map((w) => (w.length > 5 ? w.replace(/(ings?|ers?|ed|es|s|e)$/, "") : w.replace(/s$/, "")));
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${stems.join("|")})[\\p{L}]*`, "giu");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...phrases.map((p) => `${p}(?![\\p{L}\\p{N}])`), ...stems.map((s) => `${s}[\\p{L}]*`)].join("|")})`, "giu");
   const ranges = [];
   const walk = document.createTreeWalker($("readme-body"), NodeFilter.SHOW_TEXT);
   while (walk.nextNode())
