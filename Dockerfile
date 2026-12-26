@@ -15,7 +15,7 @@ RUN cd /src && for f in *.js; do \
 
 # Pinned to the patch Manifest.toml was resolved with. Dependabot proposes
 # the bump; re-resolve the Manifest under the new version with it
-FROM julia:1.13.4
+FROM julia:1.13.5
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv \
